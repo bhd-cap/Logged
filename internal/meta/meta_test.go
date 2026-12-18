@@ -1,0 +1,250 @@
+package meta
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func conformance(t *testing.T, m *Meta) {
+	ctx := context.Background()
+	for _, id := range []string{"acme", "globex"} {
+		if err := m.PutTenant(ctx, &Tenant{ID: id, Name: strings.ToUpper(id), RetentionDays: 395, EntraTenantIDs: []string{id + "-tid"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.PutTenant(ctx, &Tenant{ID: "Bad ID"}); err == nil {
+		t.Fatal("expected invalid tenant id")
+	}
+	ts, err := m.ListTenants(ctx, AllScope)
+	if err != nil || len(ts) != 2 || ts[0].ID != "acme" {
+		t.Fatalf("tenants %v %v", ts, err)
+	}
+	if ts, _ := m.ListTenants(ctx, TenantScope("globex")); len(ts) != 1 || ts[0].ID != "globex" {
+		t.Fatalf("scoped tenants %v", ts)
+	}
+	if tn, err := m.TenantByEntraTID(ctx, "GLOBEX-TID"); err != nil || tn.ID != "globex" {
+		t.Fatalf("entra lookup %v %v", tn, err)
+	}
+
+	// Users: role/tenant consistency
+	if err := m.PutUser(ctx, &User{Email: "a@x.com", Role: RoleTenantAdmin}); err == nil {
+		t.Fatal("tenant role without tenant should fail")
+	}
+	u := &User{Email: "Analyst@BlackHawk.example", Name: "Ana", Role: RoleMSSPAnalyst}
+	if err := m.PutUser(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.UserByEmail(ctx, "analyst@blackhawk.example"); err != nil || got.ID != u.ID {
+		t.Fatalf("user by email %v %v", got, err)
+	}
+	cu := &User{Email: "joe@acme.example", Role: RoleTenantViewer, TenantID: "acme", EntraOID: "oid-1"}
+	_ = m.PutUser(ctx, cu)
+	if users, _ := m.ListUsers(ctx, TenantScope("acme")); len(users) != 1 {
+		t.Fatalf("acme users %v", users)
+	}
+	if got, _ := m.UserByEntraOID(ctx, "oid-1"); got == nil || got.TenantID != "acme" {
+		t.Fatalf("by oid")
+	}
+
+	// API keys
+	tok, key, err := m.CreateAPIKey(ctx, "acme", "onevision", []string{ScopeRead}, u.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k, err := m.VerifyAPIKey(ctx, tok); err != nil || k.ID != key.ID {
+		t.Fatalf("verify %v", err)
+	}
+	if _, err := m.VerifyAPIKey(ctx, tok[:len(tok)-1]+"0"); err == nil && !strings.HasSuffix(tok, "0") {
+		t.Fatal("tampered key accepted")
+	}
+	if _, err := m.VerifyAPIKey(ctx, "garbage"); err == nil {
+		t.Fatal("garbage accepted")
+	}
+
+	// Collectors
+	ctok, col, err := m.CreateCollector(ctx, "acme", "hq", "NYC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := m.VerifyCollectorToken(ctx, ctok); err != nil || c.ID != col.ID {
+		t.Fatalf("collector verify %v", err)
+	}
+	ntok, _, err := m.RotateCollectorToken(ctx, TenantScope("acme"), col.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.VerifyCollectorToken(ctx, ctok); err == nil {
+		t.Fatal("old collector token still valid")
+	}
+	if _, err := m.VerifyCollectorToken(ctx, ntok); err != nil {
+		t.Fatal("new collector token invalid")
+	}
+
+	// Connector secrets round-trip and never stored in clear
+	c := &Connector{TenantID: "", Type: "huntress", Name: "Huntress MSP", Enabled: true, TenantMap: map[string]string{"123": "acme"}}
+	if err := m.SetConnectorSecrets(c, map[string]string{"api_key": "k", "api_secret": "s3cr3t"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(c.SecretsEnc, "s3cr3t") {
+		t.Fatal("secret in clear")
+	}
+	if err := m.PutConnector(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := m.GetConnector(ctx, AllScope, c.ID)
+	sec, err := m.ConnectorSecrets(got)
+	if err != nil || sec["api_secret"] != "s3cr3t" {
+		t.Fatalf("secrets %v %v", sec, err)
+	}
+	// Global connector hidden from tenant scope without IncludeGlobal
+	if _, err := m.GetConnector(ctx, Scope{Tenants: []string{"acme"}}, c.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("global row visible to tenant-only scope: %v", err)
+	}
+
+	// Alerts: isolation, filters, dedup
+	now := time.Now().UTC()
+	for i := 0; i < 5; i++ {
+		a := &Alert{TenantID: "acme", RuleID: "r1", Title: "brute force", Severity: uint8(1 + i), LastSeen: now.Add(time.Duration(-i) * time.Minute), FirstSeen: now, DedupKey: "r1|1.2.3.4"}
+		if i > 0 {
+			a.DedupKey = ""
+		}
+		if err := m.PutAlert(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = m.PutAlert(ctx, &Alert{TenantID: "globex", RuleID: "r1", Title: "other", Severity: 5, LastSeen: now})
+	as, err := m.ListAlerts(ctx, TenantScope("acme"), AlertFilter{MinSev: 4})
+	if err != nil || len(as) != 2 {
+		t.Fatalf("sev filter %d %v", len(as), err)
+	}
+	for _, a := range as {
+		if a.TenantID != "acme" {
+			t.Fatal("cross-tenant alert")
+		}
+	}
+	if n, _ := m.CountAlerts(ctx, AllScope, AlertFilter{}); n != 6 {
+		t.Fatalf("count all %d", n)
+	}
+	if a, err := m.FindAlertByDedup(ctx, "acme", "r1|1.2.3.4", now.Add(-time.Hour)); err != nil || a.Severity != 1 {
+		t.Fatalf("dedup %v %v", a, err)
+	}
+	if _, err := m.FindAlertByDedup(ctx, "globex", "r1|1.2.3.4", now.Add(-time.Hour)); err == nil {
+		t.Fatal("dedup crossed tenants")
+	}
+	// Cross-tenant write rejected
+	if err := m.Docs.Put(ctx, TenantScope("globex"), KAlerts, as[0].ID, "globex", &as[0]); err == nil {
+		t.Fatal("overwrote another tenant's row")
+	}
+
+	// Incidents get per-tenant numbers
+	i1 := &Incident{TenantID: "acme", Title: "a", LastSeen: now}
+	i2 := &Incident{TenantID: "acme", Title: "b", LastSeen: now}
+	i3 := &Incident{TenantID: "globex", Title: "c", LastSeen: now}
+	for _, in := range []*Incident{i1, i2, i3} {
+		if err := m.PutIncident(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if i1.Number != 1 || i2.Number != 2 || i3.Number != 1 {
+		t.Fatalf("numbers %d %d %d", i1.Number, i2.Number, i3.Number)
+	}
+	if ins, _ := m.ListIncidents(ctx, TenantScope("acme"), IncidentFilter{Status: []string{IncidentOpen}}); len(ins) != 2 {
+		t.Fatalf("incidents %d", len(ins))
+	}
+
+	// Rules: global + tenant
+	_ = m.PutRule(ctx, &Rule{ID: "g1", Name: "global", Enabled: true, Source: "x"})
+	_ = m.PutRule(ctx, &Rule{ID: "t1", TenantID: "acme", Name: "acme only", Enabled: true, Source: "y"})
+	if rs, _ := m.ListRules(ctx, TenantScope("acme")); len(rs) != 2 {
+		t.Fatalf("acme rules %d", len(rs))
+	}
+	if rs, _ := m.ListRules(ctx, TenantScope("globex")); len(rs) != 1 {
+		t.Fatalf("globex rules %d", len(rs))
+	}
+
+	// Notifications encrypt URLs
+	n := &Notification{TenantID: "", Name: "Teams SOC", Type: "teams", Enabled: true, MinSeverity: 4}
+	if err := m.PutNotification(ctx, n, "https://contoso.webhook.office.com/abc/secret", ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(n.URLEnc, "secret") || n.URLHint != "https://contoso.webhook.office.com/…" {
+		t.Fatalf("hint %q", n.URLHint)
+	}
+	if url, _ := m.NotificationSecrets(n); !strings.HasSuffix(url, "/abc/secret") {
+		t.Fatal("decrypt url")
+	}
+
+	// Vulns upsert keeps first_seen
+	v := &Vulnerability{TenantID: "acme", AssetIP: "10.0.0.5", CVE: "CVE-2024-3400", Title: "PAN-OS", Severity: 5, Scanner: "import"}
+	_ = m.UpsertVulnerability(ctx, v)
+	first := v.FirstSeen
+	time.Sleep(5 * time.Millisecond)
+	v2 := &Vulnerability{TenantID: "acme", AssetIP: "10.0.0.5", CVE: "CVE-2024-3400", Title: "PAN-OS", Severity: 5, Scanner: "import"}
+	_ = m.UpsertVulnerability(ctx, v2)
+	if !v2.FirstSeen.Equal(first) || v2.ID != v.ID {
+		t.Fatal("vuln upsert")
+	}
+	// Audit
+	_ = m.Audit(ctx, AuditEntry{TenantID: "acme", UserID: u.ID, Action: "login", Resource: "session"})
+	if es, _ := m.ListAudit(ctx, TenantScope("acme"), time.Time{}, 10); len(es) != 1 {
+		t.Fatalf("audit %d", len(es))
+	}
+}
+
+func TestMemoryMeta(t *testing.T) { conformance(t, New(NewMemDocs(), "test-key")) }
+
+// Runs when LOGGED_TEST_POSTGRES is set, e.g. postgres://postgres@127.0.0.1:5432/logged_test
+func TestPostgresMeta(t *testing.T) {
+	dsn := os.Getenv("LOGGED_TEST_POSTGRES")
+	if dsn == "" {
+		t.Skip("LOGGED_TEST_POSTGRES not set")
+	}
+	ctx := context.Background()
+	// fresh schema each run
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range AllKinds {
+		_, _ = conn.Exec(ctx, "DROP TABLE IF EXISTS "+k.Name)
+	}
+	conn.Close(ctx)
+	pg, err := NewPGDocs(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	if !pg.RLSEnabled() {
+		t.Fatal("RLS should be enabled for a superuser test connection")
+	}
+	m := New(pg, "test-key")
+	conformance(t, m)
+
+	// RLS proof: even a raw query without a tenant predicate only sees the scoped tenant.
+	err = pg.tx(ctx, Scope{Tenants: []string{"acme"}}, func(tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM alerts").Scan(&n); err != nil {
+			return err
+		}
+		if n != 5 {
+			t.Errorf("RLS: raw count under acme scope = %d, want 5", n)
+		}
+		var g int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM alerts WHERE tenant_id = 'globex'").Scan(&g); err != nil {
+			return err
+		}
+		if g != 0 {
+			t.Errorf("RLS: globex rows visible from acme scope: %d", g)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

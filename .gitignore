@@ -1,0 +1,25 @@
+# build output
+/bin/
+/dist/
+web/dist/
+web/node_modules/
+web/*.tsbuildinfo
+web/tsconfig.tsbuildinfo
+# the dashboard is built into the binary by `make web`; only the placeholder is tracked
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+# local config and secrets
+.env
+*.env
+!deploy/**/*.env.example
+deploy/**/certs/
+*.pem
+*.key
+managed.yaml
+positions.json
+spool/
+# editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

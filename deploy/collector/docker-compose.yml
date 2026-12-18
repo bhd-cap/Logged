@@ -1,0 +1,41 @@
+# On-site collector (Docker). Usage:
+#   LOGGED_TOKEN=lgc_... docker compose up -d
+#   docker compose --profile sensor up -d     # + Zeek and Suricata on a SPAN/mirror port (NDR)
+services:
+  collector:
+    image: ghcr.io/bhd-cap/logged-collector:latest
+    build: {context: ../.., dockerfile: Dockerfile.collector}
+    restart: unless-stopped
+    network_mode: host                # see real device source IPs; bind 514/2055 directly
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      LOGGED_URL: ${LOGGED_URL:-https://logged.blackhawk11.com}
+      LOGGED_TOKEN: ${LOGGED_TOKEN:?set LOGGED_TOKEN to the collector token}
+    volumes:
+      - ./collector.yaml:/etc/logged/collector.yaml:ro
+      - spool:/var/lib/logged
+      - sensor-logs:/sensor:ro
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+  zeek:
+    profiles: [sensor]
+    image: zeek/zeek:latest
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW]
+    command: ["zeek", "-C", "-i", "${SENSOR_IFACE:-eth1}", "LogAscii::use_json=T", "Log::default_rotation_interval=1hr", "local"]
+    working_dir: /sensor/zeek
+    volumes: [sensor-logs:/sensor]
+
+  suricata:
+    profiles: [sensor]
+    image: jasonish/suricata:latest
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN, NET_RAW, SYS_NICE]
+    command: ["-i", "${SENSOR_IFACE:-eth1}", "-l", "/sensor/suricata"]
+    volumes: [sensor-logs:/sensor]
+
+volumes:
+  spool: {}
+  sensor-logs: {}

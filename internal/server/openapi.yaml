@@ -1,0 +1,228 @@
+openapi: 3.0.3
+info:
+  title: Logged API
+  version: "1.0"
+  description: |
+    Multi-tenant log management, SIEM/NDR and XDR correlation platform by BlackHawk Data.
+
+    **Authentication**
+    - Dashboard users: Microsoft Entra ID (OIDC) session cookie. State-changing requests must send `X-Requested-With: logged`.
+    - Integrations: API keys — `Authorization: Bearer lgd_…` (or `X-API-Key`). Keys are tenant-scoped or provider-wide and carry scopes:
+      `read`, `write` (triage), `ingest`, `onevision`, `admin`.
+    - Collectors: `Authorization: Bearer lgc_…` on `/ingest/collector` and `/collectors/heartbeat` only.
+
+    **Tenancy** — tenant paths take a tenant id, or `all` for provider-wide (fleet) views.
+servers:
+  - url: /api/v1
+components:
+  securitySchemes:
+    apiKey: {type: http, scheme: bearer, bearerFormat: "lgd_<prefix>_<secret>"}
+    session: {type: apiKey, in: cookie, name: logged_session}
+  parameters:
+    tenant: {name: tenant, in: path, required: true, schema: {type: string}, description: "tenant id or 'all'"}
+    range: {name: range, in: query, schema: {type: string, example: 24h}, description: "lookback (15m, 24h, 7d, 30d); or use from/to"}
+    from: {name: from, in: query, schema: {type: string}, description: "RFC3339, unix seconds, or relative (now-1h)"}
+    to: {name: to, in: query, schema: {type: string}}
+  schemas:
+    Event:
+      type: object
+      description: Normalized event (OCSF/ECS-inspired). Vendor-specific fields are in attrs.
+      properties:
+        id: {type: string}
+        tenant_id: {type: string}
+        ts: {type: string, format: date-time}
+        source_type: {type: string, example: checkpoint}
+        category: {type: string, enum: [network, ids, authentication, iam, endpoint, dns, web, email, alert, vpn, system, audit, monitoring, vulnerability, cloud, other]}
+        action: {type: string}
+        outcome: {type: string, enum: [success, failure, unknown]}
+        severity: {type: integer, minimum: 1, maximum: 5}
+        message: {type: string}
+        src_ip: {type: string}
+        src_port: {type: integer}
+        dst_ip: {type: string}
+        dst_port: {type: integer}
+        protocol: {type: string}
+        direction: {type: string, enum: [inbound, outbound, internal, external]}
+        bytes_in: {type: integer}
+        bytes_out: {type: integer}
+        host: {type: string}
+        user: {type: string}
+        domain: {type: string}
+        url: {type: string}
+        file_hash: {type: string}
+        signature: {type: string}
+        tags: {type: array, items: {type: string}}
+        attrs: {type: object, additionalProperties: {type: string}}
+        raw: {type: string}
+    Alert:
+      type: object
+      properties:
+        id: {type: string}
+        tenant_id: {type: string}
+        rule_id: {type: string}
+        title: {type: string}
+        severity: {type: integer}
+        status: {type: string, enum: [new, acknowledged, in_progress, resolved, false_positive]}
+        source: {type: string, example: "vendor:sentinelone"}
+        tactics: {type: array, items: {type: string}}
+        techniques: {type: array, items: {type: string}}
+        entities: {type: object, additionalProperties: {type: array, items: {type: string}}}
+        count: {type: integer}
+        first_seen: {type: string, format: date-time}
+        last_seen: {type: string, format: date-time}
+        incident_id: {type: string}
+    Incident:
+      type: object
+      properties:
+        id: {type: string}
+        number: {type: integer}
+        tenant_id: {type: string}
+        title: {type: string}
+        summary: {type: string}
+        severity: {type: integer}
+        score: {type: integer, minimum: 0, maximum: 100}
+        status: {type: string, enum: [open, investigating, contained, resolved, false_positive]}
+        assignee: {type: string}
+        alert_ids: {type: array, items: {type: string}}
+        tactics: {type: array, items: {type: string}}
+        sources: {type: array, items: {type: string}}
+        entities: {type: object, additionalProperties: {type: array, items: {type: string}}}
+    Error:
+      type: object
+      properties: {error: {type: string}}
+security: [{apiKey: []}, {session: []}]
+paths:
+  /me:
+    get: {summary: Current principal, permissions and visible tenants, responses: {"200": {description: OK}}}
+  /overview:
+    get:
+      summary: Provider fleet overview (health per tenant, EPS, open incidents, collectors, connector errors)
+      parameters: [{$ref: "#/components/parameters/range"}]
+      responses: {"200": {description: OK}}
+  /tenants:
+    get: {summary: List tenants, responses: {"200": {description: OK}}}
+    post: {summary: Create tenant (provider admin), responses: {"201": {description: Created}}}
+  /tenants/{tenant}:
+    parameters: [{$ref: "#/components/parameters/tenant"}]
+    get: {summary: Get tenant, responses: {"200": {description: OK}}}
+    patch: {summary: Update tenant (name, entra_tenant_ids, email_domains, allow_jit, default_role, retention_days, status), responses: {"200": {description: OK}}}
+    delete: {summary: Delete tenant and ALL its data (requires ?confirm=<id>), responses: {"200": {description: OK}}}
+  /tenants/{tenant}/retention:
+    put:
+      summary: Set retention (days, minimum enforced by policy, default 365)
+      parameters: [{$ref: "#/components/parameters/tenant"}]
+      requestBody: {content: {application/json: {schema: {type: object, properties: {days: {type: integer}}}}}}
+      responses: {"200": {description: OK}}
+  /tenants/{tenant}/search:
+    post:
+      summary: Search events with the Logged query language
+      description: |
+        Filter: `src_ip:10.0.0.0/8 action:deny NOT dst_port:(80 OR 443) user:adm* "free text" bytes_out>1000000 domain=~"regex"`
+        Pipes: `| stats count(), sum(bytes_out), dc(dst_port) by src_ip | sort -count | limit 20`, `| top 10 dst_port`, `| timechart span=1h count() by source_type`, `| fields ts, src_ip`
+      parameters: [{$ref: "#/components/parameters/tenant"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                query: {type: string}
+                range: {type: string, example: 24h}
+                from: {type: string}
+                to: {type: string}
+                limit: {type: integer, maximum: 10000}
+                offset: {type: integer}
+                histogram: {type: boolean}
+      responses: {"200": {description: "kind=search|stats|timechart"}}
+  /tenants/{tenant}/events/{id}:
+    get: {summary: Get one event, parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Event"}}}}}}
+  /tenants/{tenant}/fields/{field}:
+    get: {summary: Top values of a field, parameters: [{$ref: "#/components/parameters/tenant"}, {name: field, in: path, required: true, schema: {type: string}}, {name: query, in: query, schema: {type: string}}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/dashboard:
+    get: {summary: SOC dashboard (KPIs, volume, kill chain, top rules, open incidents), parameters: [{$ref: "#/components/parameters/tenant"}, {$ref: "#/components/parameters/range"}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/ndr:
+    get: {summary: Network detection view (traffic, talkers, destinations, ports, countries, DNS, largest flows, NDR alerts), parameters: [{$ref: "#/components/parameters/tenant"}, {$ref: "#/components/parameters/range"}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/identity:
+    get: {summary: Identity view (auth outcomes, failing users/sources, sign-in countries, risky sign-ins, IAM changes), parameters: [{$ref: "#/components/parameters/tenant"}, {$ref: "#/components/parameters/range"}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/sources:
+    get: {summary: Data source inventory and health (devices, collectors, connectors), parameters: [{$ref: "#/components/parameters/tenant"}, {$ref: "#/components/parameters/range"}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/mitre:
+    get: {summary: ATT&CK tactic coverage (rules) vs activity (alerts), parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/entities/{kind}/{value}:
+    get: {summary: Entity investigation (ip, user, host, domain, hash), parameters: [{$ref: "#/components/parameters/tenant"}, {name: kind, in: path, required: true, schema: {type: string}}, {name: value, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/alerts:
+    get:
+      summary: List alerts
+      parameters: [{$ref: "#/components/parameters/tenant"}, {name: status, in: query, schema: {type: string}}, {name: min_severity, in: query, schema: {type: integer}}, {name: limit, in: query, schema: {type: integer}}]
+      responses: {"200": {description: OK}}
+  /tenants/{tenant}/alerts/{id}:
+    get: {summary: Alert with evidence events, parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
+    patch: {summary: Update status/assignee (scope write), parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/incidents:
+    get: {summary: List incidents, parameters: [{$ref: "#/components/parameters/tenant"}, {name: status, in: query, schema: {type: string}}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/incidents/{id}:
+    get: {summary: Incident with alerts, evidence and timeline, parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
+    patch: {summary: Update status / assignee / severity / resolution, parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/incidents/{id}/comments:
+    post: {summary: Add a comment, parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"201": {description: Created}}}
+  /rules:
+    get: {summary: List detection rules, responses: {"200": {description: OK}}}
+    post: {summary: Create a custom rule (YAML source, Sigma-compatible detection block), responses: {"201": {description: Created}}}
+  /rules/validate:
+    post: {summary: Validate a rule without saving, responses: {"200": {description: OK}}}
+  /rules/{id}:
+    put: {summary: Replace rule source, responses: {"200": {description: OK}}}
+    patch: {summary: "Enable/disable globally or per tenant ({enabled}, {disable_for}, {enable_for})", responses: {"200": {description: OK}}}
+    delete: {summary: Delete a custom rule, responses: {"200": {description: OK}}}
+  /tenants/{tenant}/rules/{id}/backtest:
+    post: {summary: Run a rule (saved or in the request body) against stored events, responses: {"200": {description: OK}}}
+  /tenants/{tenant}/collectors:
+    get: {summary: List collectors, responses: {"200": {description: OK}}}
+    post: {summary: Register a collector (returns its token once + install commands), responses: {"201": {description: Created}}}
+  /connector-types:
+    get: {summary: Available cloud connectors and their fields, responses: {"200": {description: OK}}}
+  /connectors:
+    get: {summary: List connectors, responses: {"200": {description: OK}}}
+    post: {summary: "Create connector ({type, tenant_id | tenant_map, config, secrets})", responses: {"201": {description: Created}}}
+  /connectors/{id}/run:
+    post: {summary: Run now and report (connection test), responses: {"200": {description: OK}}}
+  /ingest/events:
+    post:
+      summary: Push events (API key with ingest scope)
+      parameters:
+        - {name: format, in: query, schema: {type: string, enum: [json, raw, event]}, description: "json = arbitrary JSON objects (auto-mapped), raw = text lines (syslog/CEF/LEEF/KV), event = Logged schema"}
+        - {name: source_type, in: query, schema: {type: string}}
+        - {name: tenant, in: query, schema: {type: string}, description: required for provider-wide keys}
+      requestBody: {content: {application/json: {}, application/x-ndjson: {}, text/plain: {}}}
+      responses: {"200": {description: OK}, "503": {description: Backpressure — retry after Retry-After}}
+  /tenants/{tenant}/ingest/webhook/{source}:
+    post: {summary: Webhook receiver (zabbix media type or any JSON), responses: {"200": {description: OK}}}
+  /ingest/collector:
+    post: {summary: Collector batch upload (NDJSON RawEvent, gzip), security: [{apiKey: []}], responses: {"200": {description: OK}}}
+  /collectors/heartbeat:
+    post: {summary: Collector heartbeat (stats in, managed config out), security: [{apiKey: []}], responses: {"200": {description: OK}}}
+  /intel:
+    get: {summary: List threat intel indicators, responses: {"200": {description: OK}}}
+    post: {summary: "Add indicators (structured list or newline text; types ip, cidr, domain, url, hash)", responses: {"200": {description: OK}}}
+  /notifications:
+    get: {summary: List notification channels, responses: {"200": {description: OK}}}
+    post: {summary: Create Teams / Slack / signed webhook channel, responses: {"201": {description: Created}}}
+  /users:
+    get: {summary: List users, responses: {"200": {description: OK}}}
+    post: {summary: Invite a user, responses: {"201": {description: Created}}}
+  /api-keys:
+    get: {summary: List API keys, responses: {"200": {description: OK}}}
+    post: {summary: Create API key (token returned once), responses: {"201": {description: Created}}}
+  /audit:
+    get: {summary: Audit log, responses: {"200": {description: OK}}}
+  /usage:
+    get: {summary: Ingest volume per tenant per day (billing), responses: {"200": {description: OK}}}
+  /tenants/{tenant}/vulnerabilities:
+    get: {summary: Vulnerability findings, responses: {"200": {description: OK}}}
+    post: {summary: Import scanner findings, responses: {"200": {description: OK}}}
+  /onevision/tenants:
+    get: {summary: "OneVision: posture score for every visible tenant", responses: {"200": {description: OK}}}
+  /onevision/tenants/{tenant}/summary:
+    get: {summary: "OneVision: client security summary (posture, trends, top threats, open incidents, portal links)", parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: OK}}}
+  /onevision/tenants/{tenant}/incidents:
+    get: {summary: "OneVision: open incidents", parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: OK}}}
