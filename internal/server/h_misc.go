@@ -446,7 +446,7 @@ func (s *Server) ovSummary(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	now := time.Now().UTC()
 	ss := store.Scope{Tenants: []string{t.ID}, From: now.Add(-7 * 24 * time.Hour), To: now}
 	var p ovPosture
-	var trend, alertTrend *store.HistResult
+	var trend *store.HistResult
 	var bySource, byCategory []map[string]any
 	var incidents []meta.Incident
 	var alerts []meta.Alert
@@ -454,9 +454,6 @@ func (s *Server) ovSummary(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 		func() { p = s.posture(ctx, *t) },
 		func() {
 			trend, _ = s.Store.Histogram(ctx, store.HistRequest{Scope: ss, Span: 24 * time.Hour, By: "category", TopN: 6})
-		},
-		func() {
-			alertTrend, _ = s.Store.Histogram(ctx, store.HistRequest{Scope: ss, Span: 24 * time.Hour, Filter: fIDS})
 		},
 		func() {
 			bySource = s.aggRows(ctx, ss, aggSpec{by: []string{"source_type"}, aggs: []query.Agg{aCount}, limit: 20})
@@ -471,6 +468,7 @@ func (s *Server) ovSummary(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 			alerts, _ = s.Meta.ListAlerts(ctx, meta.Scope{Tenants: []string{t.ID}}, meta.AlertFilter{From: now.Add(-7 * 24 * time.Hour), Limit: 2000})
 		},
 	)
+	alertTrend := detectionsPerDay(alerts, trend, ss.From, ss.To)
 	threats := map[string]int{}
 	tactics := map[string]int{}
 	for _, a := range alerts {
@@ -492,24 +490,68 @@ func (s *Server) ovSummary(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 		top = top[:8]
 	}
 	type inc struct {
-		ID       string    `json:"id"`
-		Number   int       `json:"number"`
-		Title    string    `json:"title"`
-		Status   string    `json:"status"`
-		Severity string    `json:"severity"`
-		Score    int       `json:"score"`
-		LastSeen time.Time `json:"last_seen"`
-		URL      string    `json:"url"`
+		ID        string    `json:"id"`
+		Number    int       `json:"number"`
+		Title     string    `json:"title"`
+		Summary   string    `json:"summary,omitempty"`
+		Status    string    `json:"status"`
+		Severity  string    `json:"severity"`
+		Score     int       `json:"score"`
+		Tactics   []string  `json:"tactics,omitempty"`
+		Sources   []string  `json:"sources,omitempty"`
+		Alerts    int       `json:"alert_count"`
+		FirstSeen time.Time `json:"first_seen"`
+		LastSeen  time.Time `json:"last_seen"`
+		URL       string    `json:"url"`
 	}
 	var incs []inc
 	for _, in := range incidents {
-		incs = append(incs, inc{ID: in.ID, Title: in.Title, Status: in.Status, Number: in.Number, Score: in.Score, Severity: schema.SeverityName(in.Severity),
-			LastSeen: in.LastSeen, URL: strings.TrimRight(s.Cfg.PublicURL, "/") + "/t/" + t.ID + "/incidents/" + in.ID})
+		incs = append(incs, inc{ID: in.ID, Number: in.Number, Title: in.Title, Summary: in.Summary, Status: in.Status, Severity: schema.SeverityName(in.Severity),
+			Score: in.Score, Tactics: in.Tactics, Sources: in.Sources, Alerts: len(in.AlertIDs), FirstSeen: in.FirstSeen, LastSeen: in.LastSeen,
+			URL: strings.TrimRight(s.Cfg.PublicURL, "/") + "/t/" + t.ID + "/incidents/" + in.ID})
 	}
 	writeJSON(w, 200, map[string]any{"posture": p, "event_trend_7d": trend, "security_trend_7d": alertTrend, "events_by_source_7d": bySource,
 		"events_by_category_7d": byCategory, "top_threats_7d": top, "tactics_7d": tactics, "open_incidents": incs,
 		"portal_url": strings.TrimRight(s.Cfg.PublicURL, "/") + "/t/" + t.ID, "generated_at": now})
 	return nil
+}
+
+// detectionsPerDay counts new detections (alerts by first_seen) per UTC day and
+// severity, on the same day buckets as the event trend so the two line up.
+func detectionsPerDay(alerts []meta.Alert, like *store.HistResult, from, to time.Time) *store.HistResult {
+	var buckets []time.Time
+	if like != nil && len(like.Buckets) > 0 {
+		buckets = like.Buckets
+	} else {
+		for d := from.UTC().Truncate(24 * time.Hour); !d.After(to); d = d.Add(24 * time.Hour) {
+			buckets = append(buckets, d)
+		}
+	}
+	out := &store.HistResult{Buckets: buckets, Span: int64((24 * time.Hour).Seconds())}
+	idx := map[uint8]int{}
+	for sev := uint8(5); sev >= 1; sev-- {
+		idx[sev] = len(out.Series)
+		out.Series = append(out.Series, store.Series{Name: schema.SeverityName(sev), Values: make([]float64, len(buckets))})
+	}
+	for _, a := range alerts {
+		day := a.FirstSeen.UTC().Truncate(24 * time.Hour)
+		for i, b := range buckets {
+			if b.Equal(day) {
+				sev := min(max(a.Severity, 1), 5)
+				out.Series[idx[sev]].Values[i]++
+				out.Series[idx[sev]].Total++
+				break
+			}
+		}
+	}
+	kept := out.Series[:0]
+	for _, se := range out.Series {
+		if se.Total > 0 {
+			kept = append(kept, se)
+		}
+	}
+	out.Series = kept
+	return out
 }
 
 func (s *Server) ovIncidents(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {

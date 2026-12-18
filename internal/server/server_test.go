@@ -393,3 +393,24 @@ func TestDownloadsAndMetricsToken(t *testing.T) {
 		t.Fatalf("metrics with token: %d", code)
 	}
 }
+
+func TestDetectionsPerDay(t *testing.T) {
+	day := func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	alerts := []meta.Alert{
+		{Severity: 5, FirstSeen: day(10).Add(3 * time.Hour)},
+		{Severity: 4, FirstSeen: day(10).Add(9 * time.Hour)},
+		{Severity: 4, FirstSeen: day(12).Add(23 * time.Hour)},
+		{Severity: 2, FirstSeen: day(1)}, // outside the window
+	}
+	h := detectionsPerDay(alerts, nil, day(10).Add(time.Hour), day(12).Add(time.Hour))
+	if len(h.Buckets) != 3 || !h.Buckets[0].Equal(day(10)) {
+		t.Fatalf("buckets: %v", h.Buckets)
+	}
+	got := map[string][]float64{}
+	for _, s := range h.Series {
+		got[s.Name] = s.Values
+	}
+	if len(h.Series) != 2 || got["critical"][0] != 1 || got["high"][0] != 1 || got["high"][2] != 1 {
+		t.Fatalf("series: %+v", h.Series)
+	}
+}

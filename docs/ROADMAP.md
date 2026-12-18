@@ -14,7 +14,7 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 | Correlation into incidents with kill-chain scoring | Done |
 | Connectors: SentinelOne, Huntress, NinjaOne, Harmony Email, Entra/Defender, Zabbix, generic REST | Done |
 | Entra sign-in for staff and clients, RBAC, API keys, audit log | Done |
-| OneVision summary API and Security Operations tab | Done |
+| OneVision summary API and the SIEM & NDR tab in OneVision | Done |
 | Vulnerability findings: data model, import API, shown alongside hosts and incidents | Done |
 
 ## Next

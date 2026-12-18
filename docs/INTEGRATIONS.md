@@ -118,11 +118,11 @@ Use `client=all` with a provider key to query across every client.
 OneVision shows each client a security operations view built from Logged, without the client needing a second login.
 
 1. In Logged, create an API key with the **`onevision`** scope and no client restriction. This lets OneVision read every client's summary.
-2. In OneVision, open **SuperAdmin → Integrations → Logged SIEM**. Add the Logged URL and the key, then map each OneVision client to its Logged client ID.
-3. OneVision clients with a mapping get a **Security Operations** tab. It shows:
+2. In OneVision, open **Super Admin → Integrations → Logged SIEM / NDR**. Add the Logged URL and the key; OneVision tests the key before saving it. Then pick each OneVision client's Logged client from the list.
+3. OneVision clients with a mapping get a **SIEM & NDR** tab (all client roles; hideable per client like any other tab). It shows:
    - a posture grade;
    - open incidents by severity;
-   - 7-day event and detection trends;
+   - 7-day trends: events analysed per day by category, and new detections per day (critical & high vs. medium & lower);
    - top threats and ATT&CK tactics;
    - data-source health;
    - MTTA/MTTR;
@@ -133,7 +133,7 @@ The endpoints OneVision uses (`onevision` scope):
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/onevision/tenants` | Posture for every client: score, grade (green ≥ 85, yellow ≥ 70, red), open incidents by severity, alerts 24h/7d, events 24h, last event, collector status, connector errors, retention, MTTA/MTTR |
-| `GET /api/v1/onevision/tenants/{client}/summary` | The above for one client, plus 7-day trends by category, detections per day, events by source, top threats, tactics and open incidents with deep links |
+| `GET /api/v1/onevision/tenants/{client}/summary` | The above for one client, plus 7-day trends by category, new detections per day by severity, events by source, top threats, tactics and open incidents (title, summary, tactics, sources, deep link) |
 | `GET /api/v1/onevision/tenants/{client}/incidents` | Open incidents (no evidence or comments) |
 
 To embed Logged pages inside OneVision instead of only showing the summary, set `LOGGED_FRAME_ANCESTORS=https://onevision.example.com` on the Logged server.
