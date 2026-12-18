@@ -76,7 +76,7 @@ func (s *Server) installHints(tok string) map[string]string {
 	return map[string]string{
 		"docker": "docker run -d --name logged-collector --restart unless-stopped --network host -v logged-spool:/var/lib/logged " +
 			"-e LOGGED_URL=" + u + " -e LOGGED_TOKEN=" + tok + " ghcr.io/bhd-cap/logged-collector:latest",
-		"lxc": "curl -fsSL " + u + "/install/collector.sh | sudo LOGGED_URL=" + u + " LOGGED_TOKEN=" + tok + " bash",
+		"lxc": "curl -fsSL " + u + "/downloads/install-collector.sh | sudo LOGGED_URL=" + u + " LOGGED_TOKEN=" + tok + " bash",
 	}
 }
 

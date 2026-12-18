@@ -492,11 +492,14 @@ func (s *Server) ovSummary(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 		top = top[:8]
 	}
 	type inc struct {
-		ID, Title, Status string
-		Number, Score     int
-		Severity          string
-		LastSeen          time.Time
-		URL               string
+		ID       string    `json:"id"`
+		Number   int       `json:"number"`
+		Title    string    `json:"title"`
+		Status   string    `json:"status"`
+		Severity string    `json:"severity"`
+		Score    int       `json:"score"`
+		LastSeen time.Time `json:"last_seen"`
+		URL      string    `json:"url"`
 	}
 	var incs []inc
 	for _, in := range incidents {

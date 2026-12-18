@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Install the Logged collector on a Debian/Ubuntu LXC (Proxmox) or VM.
-#   sudo LOGGED_URL=https://logged.blackhawk11.com LOGGED_TOKEN=lgc_... bash install-collector.sh
-# Optional: LOGGED_VERSION=1.0.0  LOGGED_BINARY=/path/to/logged-collector (offline install)
+#   sudo LOGGED_URL=https://logged.example.com LOGGED_TOKEN=lgc_... bash install-collector.sh
+# The binary is downloaded from your Logged server (/downloads/, served by the server
+# image) and checked against its published SHA-256.
+# Optional: LOGGED_BINARY=/path/to/logged-collector (offline install)
+#           LOGGED_DOWNLOAD_URL=<base URL> to download from somewhere else
 set -euo pipefail
 LOGGED_URL="${LOGGED_URL:?LOGGED_URL is required}"
 LOGGED_TOKEN="${LOGGED_TOKEN:?LOGGED_TOKEN is required}"
-VERSION="${LOGGED_VERSION:-latest}"
-ARCH="$(uname -m)"; case "$ARCH" in x86_64) ARCH=amd64;; aarch64|arm64) ARCH=arm64;; *) echo "unsupported arch $ARCH"; exit 1;; esac
+ARCH="$(uname -m)"; case "$ARCH" in x86_64) ARCH=amd64;; aarch64|arm64) ARCH=arm64;; armv7l|armv6l) ARCH=arm;; *) echo "unsupported arch $ARCH"; exit 1;; esac
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 1; }
 id logged >/dev/null 2>&1 || useradd --system --home /var/lib/logged --shell /usr/sbin/nologin logged
@@ -16,13 +18,16 @@ install -d -m 0755 /etc/logged
 if [ -n "${LOGGED_BINARY:-}" ]; then
   install -m 0755 "$LOGGED_BINARY" /usr/local/bin/logged-collector
 else
-  if [ "$VERSION" = latest ]; then
-    URL="https://github.com/bhd-cap/Logged/releases/latest/download/logged-collector-linux-${ARCH}"
-  else
-    URL="https://github.com/bhd-cap/Logged/releases/download/v${VERSION}/logged-collector-linux-${ARCH}"
-  fi
+  BASE="${LOGGED_DOWNLOAD_URL:-${LOGGED_URL%/}/downloads}"
+  URL="${BASE}/logged-collector-linux-${ARCH}"
   echo "Downloading $URL"
-  curl -fsSL "$URL" -o /usr/local/bin/logged-collector.new
+  curl -fsSL --proto '=https' "$URL" -o /usr/local/bin/logged-collector.new
+  WANT="$(curl -fsSL --proto '=https' "${URL}.sha256" | awk '{print $1}')"
+  GOT="$(sha256sum /usr/local/bin/logged-collector.new | awk '{print $1}')"
+  if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
+    rm -f /usr/local/bin/logged-collector.new
+    echo "checksum mismatch for $URL (expected '${WANT}', got '${GOT}')"; exit 1
+  fi
   chmod 0755 /usr/local/bin/logged-collector.new
   mv /usr/local/bin/logged-collector.new /usr/local/bin/logged-collector
 fi
@@ -47,12 +52,36 @@ YAML
 fi
 chmod 0644 /etc/logged/collector.yaml
 
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -f "$SRC_DIR/logged-collector.service" ]; then
-  install -m 0644 "$SRC_DIR/logged-collector.service" /etc/systemd/system/logged-collector.service
-else
-  curl -fsSL "https://raw.githubusercontent.com/bhd-cap/Logged/main/deploy/lxc/logged-collector.service" -o /etc/systemd/system/logged-collector.service
-fi
+# Keep in sync with deploy/lxc/logged-collector.service
+cat > /etc/systemd/system/logged-collector.service <<'UNIT'
+[Unit]
+Description=Logged on-site collector
+Documentation=https://github.com/bhd-cap/Logged
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=logged
+Group=logged
+EnvironmentFile=-/etc/logged/collector.env
+ExecStart=/usr/local/bin/logged-collector -config /etc/logged/collector.yaml
+Restart=always
+RestartSec=5
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/logged
+ReadOnlyPaths=/etc/logged
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 /etc/systemd/system/logged-collector.service
 set -a; . /etc/logged/collector.env; set +a
 /usr/local/bin/logged-collector -config /etc/logged/collector.yaml -check
 systemctl daemon-reload

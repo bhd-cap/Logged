@@ -1,0 +1,7 @@
+.git
+web/node_modules
+web/dist
+internal/webui/dist/assets
+bin
+dist
+**/.env

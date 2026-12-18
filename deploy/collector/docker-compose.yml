@@ -9,7 +9,7 @@ services:
     network_mode: host                # see real device source IPs; bind 514/2055 directly
     cap_add: [NET_BIND_SERVICE]
     environment:
-      LOGGED_URL: ${LOGGED_URL:-https://logged.blackhawk11.com}
+      LOGGED_URL: ${LOGGED_URL:-https://logged.example.com}
       LOGGED_TOKEN: ${LOGGED_TOKEN:?set LOGGED_TOKEN to the collector token}
     volumes:
       - ./collector.yaml:/etc/logged/collector.yaml:ro

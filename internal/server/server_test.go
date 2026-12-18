@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -350,5 +351,45 @@ func TestRuleLifecycle(t *testing.T) {
 		if r.(map[string]any)["source"] != "" {
 			t.Fatal("tenant user can read provider rule logic")
 		}
+	}
+}
+
+func TestDownloadsAndMetricsToken(t *testing.T) {
+	e := setup(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/logged-collector-linux-amd64", []byte("BIN"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/secret.txt", []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.s.Cfg.DownloadsDir = dir
+	e.s.Cfg.MetricsToken = "tok"
+	get := func(path string, hdr ...string) (int, string) {
+		req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
+		if len(hdr) == 2 {
+			req.Header.Set(hdr[0], hdr[1])
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := get("/downloads/logged-collector-linux-amd64"); code != 200 || body != "BIN" {
+		t.Fatalf("binary: %d %q", code, body)
+	}
+	for _, p := range []string{"/downloads/secret.txt", "/downloads/..%2fsecret.txt", "/downloads/logged-collector-linux-arm64"} {
+		if code, _ := get(p); code != 404 {
+			t.Fatalf("%s: want 404, got %d", p, code)
+		}
+	}
+	if code, _ := get("/metrics"); code != 401 {
+		t.Fatalf("metrics without token: %d", code)
+	}
+	if code, body := get("/metrics", "Authorization", "Bearer tok"); code != 200 || !strings.Contains(body, "logged_events_received_total") {
+		t.Fatalf("metrics with token: %d", code)
 	}
 }

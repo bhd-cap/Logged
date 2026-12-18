@@ -1,0 +1,32 @@
+<!-- Tiered storage: recent data on local SSD ("hot"), older data moves to S3
+     ("cold") after LOGGED_CLICKHOUSE_HOT_DAYS. Set LOGGED_CLICKHOUSE_STORAGE_POLICY=hot_cold.
+     Fill in the bucket endpoint and credentials (or use an instance role:
+     <use_environment_credentials>true</use_environment_credentials>). -->
+<clickhouse>
+    <storage_configuration>
+        <disks>
+            <cold_s3>
+                <type>s3</type>
+                <endpoint>https://s3.us-east-1.amazonaws.com/your-bucket/clickhouse/</endpoint>
+                <access_key_id>CHANGE_ME</access_key_id>
+                <secret_access_key>CHANGE_ME</secret_access_key>
+                <metadata_path>/var/lib/clickhouse/disks/cold_s3/</metadata_path>
+            </cold_s3>
+            <cold_cache>
+                <type>cache</type>
+                <disk>cold_s3</disk>
+                <path>/var/lib/clickhouse/disks/cold_cache/</path>
+                <max_size>50Gi</max_size>
+            </cold_cache>
+        </disks>
+        <policies>
+            <hot_cold>
+                <volumes>
+                    <hot><disk>default</disk></hot>
+                    <cold><disk>cold_cache</disk></cold>
+                </volumes>
+                <move_factor>0.1</move_factor>
+            </hot_cold>
+        </policies>
+    </storage_configuration>
+</clickhouse>

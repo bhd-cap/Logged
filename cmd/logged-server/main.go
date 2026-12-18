@@ -7,10 +7,12 @@ package main
 
 import (
 	"context"
+	cryptotls "crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -66,10 +68,14 @@ func main() {
 	demoFlag := flag.Bool("demo", false, "run with in-memory stores and synthetic multi-tenant data")
 	listen := flag.String("listen", "", "listen address (default $LOGGED_LISTEN or :8080)")
 	showVersion := flag.Bool("version", false, "print version")
+	healthcheck := flag.Bool("healthcheck", false, "probe the local /healthz endpoint and exit 0/1 (container health checks)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("logged-server", version)
 		return
+	}
+	if *healthcheck {
+		os.Exit(probe(firstNonEmpty(*listen, env("LOGGED_LISTEN", ":8080")), env("LOGGED_TLS_CERT", "") != ""))
 	}
 	level := slog.LevelInfo
 	if env("LOGGED_LOG_LEVEL", "") == "debug" {
@@ -182,7 +188,10 @@ func run(demoMode bool, listen string) error {
 
 	cfg := server.Config{PublicURL: publicURL, SecureCookies: secure, LocalLogin: envBool("LOGGED_LOCAL_LOGIN", entra == nil), Demo: demoMode,
 		MinRetentionDays: envInt("LOGGED_MIN_RETENTION_DAYS", 365), DefaultRetentionDays: envInt("LOGGED_DEFAULT_RETENTION_DAYS", 395),
-		MaxRetentionDays: envInt("LOGGED_MAX_RETENTION_DAYS", 3650), RulesDir: env("LOGGED_RULES_DIR", ""), TrustProxy: envBool("LOGGED_TRUST_PROXY", false)}
+		MaxRetentionDays: envInt("LOGGED_MAX_RETENTION_DAYS", 3650), RulesDir: env("LOGGED_RULES_DIR", ""), TrustProxy: envBool("LOGGED_TRUST_PROXY", false),
+		MetricsToken:   env("LOGGED_METRICS_TOKEN", ""),
+		DownloadsDir:   env("LOGGED_DOWNLOADS_DIR", "/usr/share/logged/downloads"),
+		FrameAncestors: strings.FieldsFunc(env("LOGGED_FRAME_ANCESTORS", ""), func(r rune) bool { return r == ',' || r == ' ' })}
 	srv := server.New(cfg, m, st, pipe, eng, corr, nd, conns, sess, entra, version)
 
 	if demoMode {
@@ -294,4 +303,30 @@ func housekeeping(ctx context.Context, srv *server.Server, mem *store.Memory, st
 			slog.Info("archive complete", "day", day, "tenants", len(ts))
 		}
 	}
+}
+
+// probe is the container HEALTHCHECK: distroless images have no curl/wget.
+func probe(listen string, tls bool) int {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		return 1
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	scheme := "http"
+	client := &http.Client{Timeout: 4 * time.Second}
+	if tls {
+		scheme = "https"
+		client.Transport = &http.Transport{TLSClientConfig: &cryptotls.Config{InsecureSkipVerify: true}} // loopback self-probe only
+	}
+	resp, err := client.Get(scheme + "://" + net.JoinHostPort(host, port) + "/healthz")
+	if err != nil {
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }

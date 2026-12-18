@@ -1,7 +1,7 @@
 # Logged on-site collector configuration.
 # LOGGED_URL / LOGGED_TOKEN environment variables override cloud.url / cloud.token.
 cloud:
-  url: https://logged.blackhawk11.com
+  url: https://logged.example.com
   token: ${LOGGED_TOKEN}          # lgc_… token from Sources → Collectors → Add collector
   flush_interval: 2s
   batch_size: 2000

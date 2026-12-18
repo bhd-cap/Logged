@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -43,6 +47,14 @@ type Config struct {
 	RulesDir             string
 	TrustProxy           bool // honour X-Forwarded-For for client IPs
 	MaxBodyBytes         int64
+	// MetricsToken, when set, is required as "Authorization: Bearer <token>" on /metrics
+	// (the output names every client tenant).
+	MetricsToken string
+	// DownloadsDir holds collector binaries served at /downloads/ (empty = disabled).
+	DownloadsDir string
+	// FrameAncestors are origins allowed to embed the dashboard (e.g. the OneVision
+	// portal, "https://onevision.example.com"). Empty = same origin only.
+	FrameAncestors []string
 }
 
 // Server wires the API.
@@ -106,17 +118,30 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	h := sw.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("X-Frame-Options", "SAMEORIGIN")
+	if len(s.Cfg.FrameAncestors) == 0 {
+		h.Set("X-Frame-Options", "SAMEORIGIN")
+	}
 	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 	h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	if s.Cfg.SecureCookies {
 		h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
-		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'self' https://*.blackhawk11.com")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors "+s.frameAncestors())
 	}
 	r.Body = http.MaxBytesReader(sw, r.Body, s.Cfg.MaxBodyBytes)
 	s.mux.ServeHTTP(sw, r)
+}
+
+func (s *Server) frameAncestors() string {
+	out := "'self'"
+	for _, o := range s.Cfg.FrameAncestors {
+		// only scheme://host[:port] (wildcard subdomain allowed); anything else could break out of the directive
+		if o = strings.TrimSpace(o); o != "" && !strings.ContainsAny(o, " ;,'\"") && (strings.HasPrefix(o, "https://") || strings.HasPrefix(o, "http://")) {
+			out += " " + o
+		}
+	}
+	return out
 }
 
 type statusWriter struct {
@@ -401,6 +426,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	m.HandleFunc("GET /readyz", s.ready)
 	m.HandleFunc("GET /metrics", s.metrics)
+	m.HandleFunc("GET /downloads/{file}", s.download)
 	m.HandleFunc("GET /api/v1/openapi.yaml", s.openapi)
 	m.HandleFunc("GET /api/v1/auth/config", s.authConfig)
 
@@ -543,6 +569,31 @@ func (s *Server) spa() http.Handler {
 	})
 }
 
+var downloadName = regexp.MustCompile(`^(logged-collector-linux-(amd64|arm64|arm)(\.sha256)?|install-collector\.sh)$`)
+
+// download serves collector binaries (public: they hold no secrets; a collector
+// only works with a token issued in the dashboard).
+func (s *Server) download(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("file")
+	if s.Cfg.DownloadsDir == "" || !downloadName.MatchString(name) {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	p := filepath.Join(s.Cfg.DownloadsDir, name)
+	if _, err := os.Stat(p); err != nil {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if strings.HasSuffix(name, ".sha256") || strings.HasSuffix(name, ".sh") {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	} else {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, p)
+}
+
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
@@ -558,6 +609,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
+	if s.Cfg.MetricsToken != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.Cfg.MetricsToken)) != 1 {
+		writeErr(w, http.StatusUnauthorized, "metrics token required")
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 	st := &s.Pipe.Stats
 	qs, qd, qc := s.Pipe.QueueDepth()

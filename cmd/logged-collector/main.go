@@ -9,9 +9,12 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/bhd-cap/logged/internal/collector"
 )
@@ -22,9 +25,32 @@ func main() {
 	cfgPath := flag.String("config", envOr("LOGGED_CONFIG", "/etc/logged/collector.yaml"), "config file")
 	check := flag.Bool("check", false, "validate configuration and exit")
 	showVersion := flag.Bool("version", false, "print version")
+	healthcheck := flag.Bool("healthcheck", false, "probe the local health endpoint and exit 0/1 (container health checks)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("logged-collector", version)
+		return
+	}
+	if *healthcheck {
+		addr := envOr("LOGGED_HEALTH_LISTEN", "127.0.0.1:9601")
+		if cfg, err := collector.LoadConfig(*cfgPath); err == nil && cfg.Health.Listen != "" {
+			addr = cfg.Health.Listen
+		}
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			os.Exit(1)
+		}
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			host = "127.0.0.1"
+		}
+		resp, err := (&http.Client{Timeout: 4 * time.Second}).Get("http://" + net.JoinHostPort(host, port) + "/healthz")
+		if err != nil {
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			os.Exit(1)
+		}
 		return
 	}
 	collector.Version = version
