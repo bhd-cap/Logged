@@ -121,6 +121,7 @@ export default function Sources() {
   const [addConn, setAddConn] = useState(false);
   const [mapping, setMapping] = useState<string | null>(null);
   const [cfgEdit, setCfgEdit] = useState<any>(null);
+  const [scanEdit, setScanEdit] = useState<any | null>(null);
   const tenants = (me?.tenants ?? []).map((t) => ({ ID: t.ID, Name: t.Name }));
   const write = can('sources:write');
 
@@ -158,10 +159,12 @@ export default function Sources() {
               { key: 'eps', label: 'Per second', align: 'right', render: (r) => (r.collector.stats?.eps ?? 0).toFixed(1) },
               { key: 'fwd', label: 'Forwarded', align: 'right', render: (r) => compact(r.collector.stats?.forwarded) },
               { key: 'spool', label: 'Buffered', align: 'right', render: (r) => r.collector.stats?.spooled_bytes ? bytes(r.collector.stats.spooled_bytes) : '–' },
+              { key: 'scan', label: 'Network scanning', render: (r) => <ScanCell c={r.collector} /> },
               { key: 'ver', label: 'Version', render: (r) => r.collector.version || '–' },
               { key: 'seen', label: 'Last heartbeat', render: (r) => <span className="text-ink-2 whitespace-nowrap">{ago(r.collector.last_seen)}</span> },
               { key: 'act', label: '', render: (r) => write ? <span className="flex gap-1 justify-end">
                 <Button kind="quiet" onClick={() => setCfgEdit(r.collector)}>Inputs</Button>
+                <Button kind="quiet" onClick={() => setScanEdit(r.collector)}>Scanning</Button>
                 <Button kind="quiet" onClick={async () => { if (!confirm(`Rotate the token for ${r.collector.name}? The current token stops working.`)) return; const x = await api<any>(`/api/v1/tenants/${r.collector.tenant_id}/collectors/${r.collector.id}/rotate`, { method: 'POST' }); prompt('New collector token (shown once):', x.token); }}>Rotate token</Button>
               </span> : null },
             ]} />
@@ -203,6 +206,7 @@ export default function Sources() {
       {addCol && <AddCollector tenant={tenant} onClose={() => setAddCol(false)} onDone={reload} />}
       {addConn && types && <ConnectorModal types={types.types} tenants={tenants} onClose={() => setAddConn(false)} onDone={reload} />}
       {cfgEdit && <CollectorInputs c={cfgEdit} onClose={() => setCfgEdit(null)} onDone={reload} />}
+      {scanEdit && <ScanSettings c={scanEdit} onClose={() => setScanEdit(null)} onDone={reload} />}
     </div>
   );
 }
@@ -215,6 +219,105 @@ function CollectorInputs({ c, onClose, onDone }: { c: any; onClose: () => void; 
     }}>Save and push</Button>}>
       <p className="text-[13px] text-ink-2">These listeners are pushed to the collector remotely and run alongside any inputs in its local config file. Version {c.config_version}.</p>
       <Textarea rows={12} value={cfg} onChange={(e) => setCfg(e.target.value)} spellCheck={false} className="font-mono text-[12.5px]" aria-label="Collector inputs YAML" />
+    </Modal>
+  );
+}
+
+type ScanForm = {
+  enabled: boolean; targets: string; exclude: string; ports: string; customPorts: string; interval: string; window: string;
+  rate: number; allow_public: boolean; skip_udp: boolean; nuclei: boolean; nuclei_severity: string;
+};
+
+function scanSummary(st: any): string {
+  if (!st) return '';
+  if (st.running && st.progress) {
+    const p = st.progress;
+    const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+    const phase = ({ discovery: 'finding hosts', ports: 'checking ports', services: 'identifying services', nuclei: 'running Nuclei', starting: 'starting' } as Record<string, string>)[p.phase] ?? p.phase;
+    return `Scanning: ${phase}${p.total ? ` ${pct}%` : ''}`;
+  }
+  return '';
+}
+
+function ScanCell({ c }: { c: any }) {
+  const st = c.stats?.scan;
+  if (!c.scan?.enabled) return <span className="text-ink-3">Off</span>;
+  if (st?.running) return <span className="text-sky">{scanSummary(st)}</span>;
+  const next = st?.next_run ? new Date(st.next_run) : null;
+  return (
+    <div className="text-[13px]">
+      {st?.last_finished ? <>Last {ago(st.last_finished)}, {st.last_hosts_up} hosts</> : <span className="text-ink-2">Not scanned yet</span>}
+      <div className="text-[12px] text-ink-3">{st?.last_error ? <span className="text-sev-medium" title={st.last_error}>Last scan reported a problem</span> : next ? `Next ${next.toLocaleString('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}</div>
+    </div>
+  );
+}
+
+function ScanSettings({ c, onClose, onDone }: { c: any; onClose: () => void; onDone: () => void }) {
+  const cur = c.scan ?? {};
+  const preset = ['', 'common', 'extended'].includes(cur.ports ?? '') ? (cur.ports || 'common') : 'custom';
+  const [f, setF] = useState<ScanForm>({
+    enabled: cur.enabled ?? true, targets: (cur.targets ?? []).join('\n'), exclude: (cur.exclude ?? []).join('\n'),
+    ports: preset, customPorts: preset === 'custom' ? cur.ports : '', interval: cur.interval || '24h', window: cur.window ?? '01:00-05:00',
+    rate: cur.rate || 100, allow_public: !!cur.allow_public, skip_udp: !!cur.skip_udp, nuclei: !!cur.nuclei?.enabled, nuclei_severity: cur.nuclei?.severity || 'medium,high,critical',
+  });
+  const set = (k: keyof ScanForm, v: any) => setF((x) => ({ ...x, [k]: v }));
+  const st = c.stats?.scan;
+  const lines = (v: string) => v.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+  const save = async (enabled: boolean) => {
+    const body = {
+      enabled, targets: lines(f.targets), exclude: lines(f.exclude), ports: f.ports === 'custom' ? f.customPorts.trim() : f.ports,
+      interval: f.interval, window: f.window.trim(), rate: Number(f.rate) || 100, allow_public: f.allow_public, skip_udp: f.skip_udp,
+      ...(f.nuclei ? { nuclei: { enabled: true, severity: f.nuclei_severity } } : {}),
+    };
+    try {
+      await api(`/api/v1/tenants/${c.tenant_id}/collectors/${c.id}`, { method: 'PATCH', body: { scan: body } });
+      toast(enabled ? 'Saved. The collector picks up the new settings within 30 seconds.' : 'Scanning turned off.');
+      onDone(); onClose();
+    } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const scanNow = async () => {
+    try { await api(`/api/v1/tenants/${c.tenant_id}/collectors/${c.id}/scan`, { method: 'POST' }); toast('Scan requested. It starts on the next heartbeat.'); onDone(); }
+    catch (e: any) { toast(e.message, 'err'); }
+  };
+  return (
+    <Modal open onClose={onClose} title={`Network scanning from ${c.name}`} footer={<>
+      {cur.enabled && <Button onClick={scanNow}>Scan now</Button>}
+      {cur.enabled && <Button onClick={() => save(false)}>Turn off</Button>}
+      <Button kind="primary" onClick={() => save(f.enabled)}>Save and push</Button>
+    </>}>
+      <p className="text-[13px] text-ink-2">
+        The collector connects to each address, identifies what answers and runs read-only checks. Nothing is exploited and no passwords are tried,
+        apart from the published defaults for read-only SNMP and anonymous FTP. Findings appear under Vulnerabilities.
+      </p>
+      {st?.running && <p className="text-[13px] text-sky mt-2">{scanSummary(st)}</p>}
+      {st?.last_error && <p className="text-[13px] text-sev-medium mt-2">Last scan: {st.last_error}</p>}
+      <div className="grid gap-3 mt-3">
+        <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={f.enabled} onChange={(e) => set('enabled', e.target.checked)} /> Scan on a schedule</label>
+        <Field label="Targets" hint="One per line: an address, a CIDR (10.10.0.0/22) or a range (10.10.1.10-10.10.1.80). Private ranges only, unless public scanning is allowed below.">
+          <Textarea rows={4} value={f.targets} onChange={(e) => set('targets', e.target.value)} className="font-mono text-[12.5px]" aria-label="Targets" spellCheck={false} />
+        </Field>
+        <Field label="Never scan" hint="Fragile devices (medical, OT, old printers) and anything the client asked to exclude.">
+          <Textarea rows={2} value={f.exclude} onChange={(e) => set('exclude', e.target.value)} className="font-mono text-[12.5px]" aria-label="Exclusions" spellCheck={false} />
+        </Field>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <Field label="Ports">
+            <Select label="Ports" value={f.ports} onChange={(v) => set('ports', v)} options={[{ value: 'common', label: 'Common (about 85)' }, { value: 'extended', label: 'Extended (about 260)' }, { value: 'custom', label: 'Custom list' }]} />
+            {f.ports === 'custom' && <Input className="mt-2 font-mono" value={f.customPorts} onChange={(e) => set('customPorts', e.target.value)} placeholder="22,80,443,8000-8100" aria-label="Custom ports" />}
+          </Field>
+          <Field label="How often">
+            <Select label="Interval" value={f.interval} onChange={(v) => set('interval', v)} options={[{ value: '12h', label: 'Twice a day' }, { value: '24h', label: 'Daily' }, { value: '3d', label: 'Every 3 days' }, { value: '7d', label: 'Weekly' }]} />
+          </Field>
+          <Field label="Only between" hint="Collector's local time. Leave empty for any time. Scan now ignores this.">
+            <Input value={f.window} onChange={(e) => set('window', e.target.value)} placeholder="01:00-05:00" className="font-mono" aria-label="Window" />
+          </Field>
+          <Field label="Connections per second" hint="100 is gentle on busy networks; lower it for fragile sites.">
+            <Input type="number" min={1} max={2000} value={f.rate} onChange={(e) => set('rate', e.target.value)} aria-label="Rate" />
+          </Field>
+        </div>
+        <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={!f.skip_udp} onChange={(e) => set('skip_udp', !e.target.checked)} /> Check SNMP for default community strings</label>
+        <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={f.nuclei} onChange={(e) => set('nuclei', e.target.checked)} /> Run Nuclei on web services (needs nuclei installed on the collector host)</label>
+        <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={f.allow_public} onChange={(e) => set('allow_public', e.target.checked)} /> Allow public addresses (the client's own internet-facing IPs, with their written authorization)</label>
+      </div>
     </Modal>
   );
 }

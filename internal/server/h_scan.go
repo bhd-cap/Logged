@@ -423,3 +423,18 @@ func (s *Server) requestScan(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 func newRequestID() string {
 	return fmt.Sprintf("now-%d", time.Now().UnixNano())
 }
+
+// IngestScan stores and processes a scan synchronously (demo seeding, tools).
+func (s *Server) IngestScan(ctx context.Context, c *meta.Collector, res *scanner.Result) error {
+	if err := sanitizeScan(res); err != nil {
+		return err
+	}
+	run := &meta.ScanRun{ID: res.ScanID, TenantID: c.TenantID, CollectorID: c.ID, CollectorName: c.Name, Requested: res.Requested,
+		Engine: res.Engine, Started: res.Started, Finished: res.Finished, Received: res.Finished, Targets: res.Targets,
+		Ports: res.Ports, HostsScanned: res.HostsScanned, HostsUp: len(res.Hosts), Partial: res.Partial, Error: res.Error,
+		Status: "processing", Findings: map[string]int{}}
+	for _, h := range res.Hosts {
+		run.Services += len(h.Services)
+	}
+	return s.processScan(ctx, c, res, run)
+}

@@ -31,6 +31,18 @@ sources:
   # - {match: 10.0.0.2, source_type: fortinet}
   # - {match: 10.0.10.0/24, source_type: linux, tags: [servers]}
 
+# Network vulnerability scanning (docs/SCANNING.md). Normally set centrally in
+# Data sources → Collectors → Scanning; this local section is for offline sites
+# and is replaced once central settings arrive.
+# scanner:
+#   enabled: true
+#   targets: [10.0.0.0/22]
+#   exclude: [10.0.3.50-10.0.3.60]   # fragile devices
+#   ports: common                    # common | extended | "22,80,443,8000-8100"
+#   interval: 24h
+#   window: "01:00-05:00"
+#   rate: 100
+
 # Drop noisy messages before they leave the site (cost control).
 filters: []
 #  - drop_regex: 'type="traffic".*dstport=53 .*action="accept"'

@@ -62,6 +62,8 @@ docker compose logs -f server
 | `LOGGED_METRICS_TOKEN` | | Bearer token required on `/metrics` |
 | `LOGGED_FRAME_ANCESTORS` | | Origins allowed to embed the dashboard (e.g. the OneVision portal) |
 | `LOGGED_DOWNLOADS_DIR` | `/usr/share/logged/downloads` | Collector binaries and installer served at `/downloads/` |
+| `LOGGED_CVE_LOOKUP` | on (off in demo) | Match scanner product versions to CVEs ([SCANNING.md](SCANNING.md)) |
+| `LOGGED_CVEDB_URL` | `https://cvedb.shodan.io` | CVEDB-compatible API for those lookups |
 | `LOGGED_DETECT_WORKERS` | CPUs ÷ 2 | Detection worker count |
 | `LOGGED_LOG_LEVEL` | info | `debug` for troubleshooting |
 

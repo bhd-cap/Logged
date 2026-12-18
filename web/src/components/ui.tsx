@@ -51,6 +51,8 @@ const STATUS_STYLE: Record<string, string> = {
   pending: 'text-ink-3 border-line-strong', active: 'text-good border-good/40', quiet: 'text-sev-medium border-sev-medium/40',
   silent: 'text-sev-critical border-sev-critical/50', healthy: 'text-good border-good/40', error: 'text-sev-critical border-sev-critical/50',
   suspended: 'text-sev-critical border-sev-critical/50', disabled: 'text-ink-3 border-line-strong', enabled: 'text-good border-good/40',
+  accepted: 'text-ink-2 border-line-strong', fixed: 'text-good border-good/40', complete: 'text-good border-good/40',
+  processing: 'text-sky border-sky/40', partial: 'text-sev-medium border-sev-medium/40', running: 'text-sky border-sky/40',
 };
 
 export function Status({ s, label }: { s: string; label?: string }) {

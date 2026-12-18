@@ -6,7 +6,7 @@ It has three parts:
 
 | Part | Runs where | What it does |
 |---|---|---|
-| **Collector** (`logged-collector`) | At the client site, in Docker or a Proxmox LXC | Receives syslog (UDP/TCP/TLS), NetFlow/IPFIX, HTTP and log files from local devices. Labels and filters them, buffers to disk when the WAN is down, and forwards compressed batches to the cloud. Reports its health to Zabbix. |
+| **Collector** (`logged-collector`) | At the client site, in Docker or a Proxmox LXC | Receives syslog (UDP/TCP/TLS), NetFlow/IPFIX, HTTP and log files from local devices. Labels and filters them, buffers to disk when the WAN is down, and forwards compressed batches to the cloud. Scans the local network for vulnerabilities on a schedule. Reports its health to Zabbix. |
 | **Server** (`logged-server`) | In the cloud, one per MSSP | Parses and normalises events from 20+ formats. Pulls from vendor APIs (SentinelOne, Huntress, NinjaOne, Check Point Harmony, Entra ID / Defender, Zabbix). Runs detection rules and network analytics, correlates alerts into incidents, and stores everything per client with its own retention. |
 | **Dashboard** | Built into the server | Fleet watch board across clients, incidents, alerts, log search, network (NDR), identity, vulnerabilities, detection rules, data sources and settings. Staff and client users sign in with Entra ID. |
 
@@ -55,8 +55,9 @@ Open http://localhost:8080 and pick a demo user. "Avery Stone" is the SOC lead a
 | [Entra ID setup](docs/ENTRA_SETUP.md) | App registration, app roles, staff vs. client users |
 | [Integrations](docs/INTEGRATIONS.md) | Per-device and per-vendor setup, OneVision, XDR/SOAR |
 | [Detections](docs/DETECTIONS.md) | Rule format, analytics, writing and testing rules |
+| [Scanning](docs/SCANNING.md) | Network vulnerability scanning: what it checks, safety limits, CVE matching, finding lifecycle |
 | [API](docs/API.md) | Authentication, query language, endpoints (OpenAPI at `/api/v1/openapi.yaml`) |
-| [Roadmap](docs/ROADMAP.md) | Vulnerability scanning and the path to an open-XDR platform |
+| [Roadmap](docs/ROADMAP.md) | The path to an open-XDR platform |
 
 ## Develop
 

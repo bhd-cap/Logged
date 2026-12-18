@@ -12,6 +12,7 @@ import (
 
 	"github.com/bhd-cap/logged/internal/scanner"
 	"github.com/bhd-cap/logged/internal/vulndb"
+	"gopkg.in/yaml.v3"
 )
 
 type stubCVE map[string][]vulndb.CVE
@@ -248,4 +249,17 @@ func TestScanSettingsIngestAndLifecycle(t *testing.T) {
 func strOf(v any) string {
 	s, _ := v.(string)
 	return s
+}
+
+func TestOpenAPISpecParses(t *testing.T) {
+	var doc map[string]any
+	if err := yaml.Unmarshal(openapiSpec, &doc); err != nil {
+		t.Fatalf("openapi.yaml: %v", err)
+	}
+	paths, _ := doc["paths"].(map[string]any)
+	for _, p := range []string{"/tenants/{tenant}/scans", "/tenants/{tenant}/assets", "/collectors/scan-results"} {
+		if _, ok := paths[p]; !ok {
+			t.Errorf("openapi.yaml is missing %s", p)
+		}
+	}
 }

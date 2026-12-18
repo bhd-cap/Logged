@@ -936,11 +936,11 @@ func (m *Meta) UpsertScanFinding(ctx context.Context, v *Vulnerability) (bool, e
 	} else {
 		v.Status = "open"
 	}
-	if v.FirstSeen.IsZero() {
-		v.FirstSeen = now
-	}
 	if v.LastSeen.IsZero() {
 		v.LastSeen = now
+	}
+	if v.FirstSeen.IsZero() || v.FirstSeen.After(v.LastSeen) {
+		v.FirstSeen = v.LastSeen // first seen by the scan that found it, not when it was processed
 	}
 	v.FixedAt = time.Time{}
 	return fresh, m.Docs.Put(ctx, AllScope, KVulns, v.ID, v.TenantID, v)

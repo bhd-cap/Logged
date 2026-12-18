@@ -16,13 +16,16 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 | Entra sign-in for staff and clients, RBAC, API keys, audit log | Done |
 | OneVision summary API and the SIEM & NDR tab in OneVision | Done |
 | Vulnerability findings: data model, import API, shown alongside hosts and incidents | Done |
+| Network vulnerability scanning from the collector: discovery, service identification, safe checks, CVE matching (CVSS/EPSS/KEV), asset inventory, finding lifecycle, optional Nuclei ([SCANNING.md](SCANNING.md)) | Done |
 
 ## Next
 
-1. **Vulnerability scanning.**
-   - Add a `scanner` module to the collector that runs scheduled discovery and vulnerability scans of the local network. It would wrap an open engine (Nuclei templates for services and web, plus a CVE-matched service and version inventory) so that nothing leaves the site except findings.
-   - Findings already have a home: `POST /tenants/{c}/vulnerabilities`, the Vulnerabilities page, and entity pages. The scanner would also feed host risk into incident scoring: an alert on a host with a known exploited vulnerability ranks higher.
-   - Import adapters for NinjaOne patch data, Defender Vulnerability Management (Graph) and Tenable/Qualys exports would cover hosts the scanner can't reach.
+1. **Vulnerability scanning, next steps.**
+   - Feed host risk into incident scoring: an alert on a host with an open known-exploited CVE ranks higher, and the incident says so.
+   - Authenticated checks: Windows patch level over WinRM, Linux package versions over SSH. Distribution-aware version matching removes most backport false positives.
+   - SMB checks (SMBv1, signing not required) and more service fingerprints, such as Fortinet, SonicWall, VMware ESXi and printers.
+   - Import adapters for NinjaOne patch data, Defender Vulnerability Management (Graph) and Tenable/Qualys exports, for hosts the scanner can't reach.
+   - Show scan coverage and open KEV counts in the OneVision SIEM & NDR tab.
 2. **Response actions (SOAR-lite).** One-click and playbook actions from an incident:
    - isolate the host (SentinelOne, Huntress, Defender);
    - disable the user and revoke sessions (Entra);

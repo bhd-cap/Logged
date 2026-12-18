@@ -218,6 +218,14 @@ func run(demoMode bool, listen string) error {
 	if err := bootstrapAdmin(ctx, m); err != nil {
 		return err
 	}
+	if demoMode {
+		if srv.CVE == nil {
+			srv.CVE = demo.CVEStub{} // offline CVE data for the demo's devices
+		}
+		if err := demo.SeedScans(ctx, m, srv.IngestScan); err != nil {
+			return fmt.Errorf("demo scans: %w", err)
+		}
+	}
 
 	wg := pipe.Start(ctx)
 	go nd.Run(ctx)

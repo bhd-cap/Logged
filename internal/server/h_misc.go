@@ -249,11 +249,14 @@ func (s *Server) listVulns(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	if err != nil {
 		return err
 	}
+	// counts cover every open finding, not just the page returned
+	openVs, err := s.Meta.ListVulnerabilities(r.Context(), meta.Scope{Tenants: rc.MS.Tenants, All: rc.MS.All}, "open", 200000)
+	if err != nil {
+		return err
+	}
 	bySev := map[string]int{}
-	for _, v := range vs {
-		if v.Status == "open" {
-			bySev[schema.SeverityName(v.Severity)]++
-		}
+	for _, v := range openVs {
+		bySev[schema.SeverityName(v.Severity)]++
 	}
 	writeJSON(w, 200, map[string]any{"vulnerabilities": vs, "open_by_severity": bySev})
 	return nil

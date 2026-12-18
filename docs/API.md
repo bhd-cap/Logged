@@ -77,7 +77,8 @@ The same language is used in the dashboard search bar, saved searches and schedu
 | Collectors | `GET /collectors`, `GET/POST /tenants/{c}/collectors`, `PATCH/DELETE …/collectors/{id}`, `POST …/collectors/{id}/rotate` |
 | Connectors | `GET /connector-types`, `GET/POST /connectors`, `PATCH/DELETE /connectors/{id}`, `POST /connectors/{id}/run` |
 | Ingest | `POST /tenants/{c}/ingest/events?format=json\|raw\|event`, `POST /tenants/{c}/ingest/webhook/{source}` |
-| Intel and vulnerabilities | `GET/POST /intel`, `DELETE /intel/{id}`, `GET/POST /tenants/{c}/vulnerabilities` |
+| Intel and vulnerabilities | `GET/POST /intel`, `DELETE /intel/{id}`, `GET/POST /tenants/{c}/vulnerabilities`, `PATCH /tenants/{c}/vulnerabilities/{id}` |
+| Scanning | `GET /tenants/{c}/scans`, `GET /tenants/{c}/assets`, `POST /tenants/{c}/collectors/{id}/scan`, settings via `PATCH /tenants/{c}/collectors/{id}` `{"scan": …}` ([SCANNING.md](SCANNING.md)) |
 | Admin | `GET/POST /users`, `PATCH/DELETE /users/{id}`, `GET/POST /api-keys`, `DELETE /api-keys/{id}`, `GET/POST /notifications`, `DELETE /notifications/{id}`, `POST /notifications/{id}/test`, `GET /audit`, `GET /usage` |
 | OneVision | `GET /onevision/tenants`, `GET /onevision/tenants/{c}/summary`, `GET /onevision/tenants/{c}/incidents` |
 | Health | `GET /healthz`, `GET /readyz`, `GET /metrics` (Prometheus text, optional bearer token) |

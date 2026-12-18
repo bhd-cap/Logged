@@ -112,6 +112,7 @@ func TestCollectorRunsRequestedScan(t *testing.T) {
 	mu.Lock()
 	res := results[0]
 	mu.Unlock()
+	waitUntil(t, "retry file removed after the successful upload", func() bool { return !c.scan.status().PendingUpload })
 	if res.Requested != "req-1" || res.HostsUp != 1 || len(res.Hosts[0].Services) != 1 || res.Hosts[0].Services[0].Product != "OpenSSH" {
 		t.Fatalf("result: %+v", res)
 	}

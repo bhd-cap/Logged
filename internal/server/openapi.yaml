@@ -105,8 +105,8 @@ paths:
   /tenants/{tenant}:
     parameters: [{$ref: "#/components/parameters/tenant"}]
     get: {summary: Get tenant, responses: {"200": {description: OK}}}
-    patch: {summary: Update tenant (name, entra_tenant_ids, email_domains, allow_jit, default_role, retention_days, status), responses: {"200": {description: OK}}}
-    delete: {summary: Delete tenant and ALL its data (requires ?confirm=<id>), responses: {"200": {description: OK}}}
+    patch: {summary: "Update tenant (name, entra_tenant_ids, email_domains, networks, allow_jit, default_role, retention_days, status)", responses: {"200": {description: OK}}}
+    delete: {summary: "Delete tenant and ALL its data (requires ?confirm=<id>)", responses: {"200": {description: OK}}}
   /tenants/{tenant}/retention:
     put:
       summary: Set retention (days, minimum enforced by policy, default 365)
@@ -220,6 +220,16 @@ paths:
   /tenants/{tenant}/vulnerabilities:
     get: {summary: Vulnerability findings, responses: {"200": {description: OK}}}
     post: {summary: Import scanner findings, responses: {"200": {description: OK}}}
+  /tenants/{tenant}/vulnerabilities/{id}:
+    patch: {summary: "Accept (note required), fix or reopen a finding", responses: {"200": {description: OK}}}
+  /tenants/{tenant}/scans:
+    get: {summary: Network scan runs (newest first; filter with collector_id), responses: {"200": {description: OK}}}
+  /tenants/{tenant}/assets:
+    get: {summary: Hosts found by network scanning, with services and open findings, responses: {"200": {description: OK}}}
+  /tenants/{tenant}/collectors/{id}/scan:
+    post: {summary: "Scan now (collector picks it up on its next heartbeat)", responses: {"202": {description: Accepted}}}
+  /collectors/scan-results:
+    post: {summary: "Collector uploads a finished scan (gzip JSON, collector token)", responses: {"202": {description: Accepted}}}
   /onevision/tenants:
     get: {summary: "OneVision: posture score for every visible tenant", responses: {"200": {description: OK}}}
   /onevision/tenants/{tenant}/summary:

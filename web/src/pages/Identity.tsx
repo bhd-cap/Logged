@@ -2,7 +2,7 @@ import { lazy, Suspense } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useApi, tenantPath, type Hist, type Alert } from '../lib/api';
 import { useRange, useSession } from '../lib/session';
-import { compact, stamp, sourceLabel, rangeLabel, titleCase, ago, bytes } from '../lib/format';
+import { compact, stamp, sourceLabel, rangeLabel, titleCase, ago } from '../lib/format';
 import { PageHead, useTenant } from '../components/Shell';
 import { Panel, Loading, ErrorNote, Mono, Sev, Table, Status, Empty } from '../components/ui';
 import { Lines, RankBars, SLOTS, StackedColumns, categoryColor, foldCategories } from '../components/charts';
@@ -136,36 +136,6 @@ export function Entity() {
             </Panel>
           </div>
         )}
-      </Loading>
-    </div>
-  );
-}
-
-export function Vulnerabilities() {
-  const tenant = useTenant();
-  const { tenantName } = useSession();
-  const { data, error, loading } = useApi<{ vulnerabilities: any[]; open_by_severity: Record<string, number> }>(`/api/v1/tenants/${tenant}/vulnerabilities?status=open`);
-  void bytes;
-  return (
-    <div>
-      <PageHead title="Vulnerabilities" sub={`Open findings imported from scanners for ${tenantName(tenant)}. Known-exploited (KEV) issues first.`} />
-      <ErrorNote error={error} />
-      <Loading loading={loading && !!data}>
-        <Panel pad={false}>
-          <div className="px-4 pt-3">
-            <Table rows={[...(data?.vulnerabilities ?? [])].sort((a, b) => Number(!!b.kev) - Number(!!a.kev) || b.severity - a.severity || (b.cvss ?? 0) - (a.cvss ?? 0))}
-              empty={<Empty title="No open findings">Import Nessus, Qualys, OpenVAS or Defender findings through the API (POST /api/v1/tenants/{'{tenant}'}/vulnerabilities).</Empty>}
-              cols={[
-                { key: 'severity', label: 'Severity', render: (v) => <Sev s={v.severity} /> },
-                { key: 'cve', label: 'Finding', render: (v) => <div><a className="hover:text-sky" target="_blank" rel="noreferrer" href={`https://nvd.nist.gov/vuln/detail/${v.cve}`}><Mono>{v.cve}</Mono></a>{v.kev && <span className="ml-2"><Status s="error" label="Known exploited" /></span>}<div className="text-[12.5px] text-ink-2">{v.title}</div></div> },
-                { key: 'asset_host', label: 'Asset', render: (v) => <div>{v.asset_host}<div className="text-[12px] text-ink-3 font-mono">{v.asset_ip}{v.port ? `:${v.port}` : ''}</div></div> },
-                { key: 'cvss', label: 'CVSS', align: 'right', render: (v) => v.cvss?.toFixed(1) ?? '–' },
-                { key: 'epss', label: 'EPSS', align: 'right', render: (v) => v.epss ? `${Math.round(v.epss * 100)}%` : '–' },
-                { key: 'first_seen', label: 'First seen', render: (v) => <span className="text-ink-2">{ago(v.first_seen)}</span> },
-                ...(tenant === 'all' ? [{ key: 'tenant_id', label: 'Client', render: (v: any) => tenantName(v.tenant_id) }] : []),
-              ]} />
-          </div>
-        </Panel>
       </Loading>
     </div>
   );
