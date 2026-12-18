@@ -53,6 +53,7 @@ type Collector struct {
 	lastCount     uint64
 	lastTick      time.Time
 	spoolMu       sync.Mutex
+	scan          *scanRunner
 }
 
 type runningInput struct {
@@ -102,6 +103,7 @@ func New(cfg *Config) (*Collector, error) {
 			c.managedVer, c.managedInputs = mc.Version, mc.Inputs
 		}
 	}
+	c.scan = newScanRunner(c)
 	return c, nil
 }
 
@@ -122,7 +124,8 @@ func (c *Collector) Run(ctx context.Context) error {
 		c.startInput(ctx, in, true)
 	}
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
+	go func() { defer wg.Done(); c.scan.loop(ctx) }()
 	go func() { defer wg.Done(); c.batcher(ctx) }()
 	go func() { defer wg.Done(); c.retrier(ctx) }()
 	go func() { defer wg.Done(); c.heartbeatLoop(ctx) }()
@@ -470,7 +473,7 @@ func (c *Collector) stats() map[string]any {
 	c.mu.Unlock()
 	return map[string]any{"received": c.received.Load(), "forwarded": c.forwarded.Load(), "dropped": c.dropped.Load(), "filtered": c.filtered.Load(),
 		"spooled_bytes": c.spoolBytes(), "spool_files": c.spoolFiles(), "eps": eps, "uptime_sec": int64(now.Sub(c.started).Seconds()),
-		"inputs": ins, "sources": srcs, "config_version": ver, "queue": len(c.out)}
+		"inputs": ins, "sources": srcs, "config_version": ver, "queue": len(c.out), "scan": c.scan.status()}
 }
 
 func (c *Collector) heartbeatLoop(ctx context.Context) {
@@ -502,7 +505,10 @@ func (c *Collector) heartbeat(ctx context.Context) {
 	c.mu.Lock()
 	ver := c.managedVer
 	c.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"version": Version, "hostname": host, "ip": localIP(), "config_version": ver, "stats": st})
+	c.scan.mu.Lock()
+	scanVer := c.scan.version
+	c.scan.mu.Unlock()
+	body, _ := json.Marshal(map[string]any{"version": Version, "hostname": host, "ip": localIP(), "config_version": ver, "scan_version": scanVer, "stats": st})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.cfg.Cloud.URL, "/")+"/api/v1/collectors/heartbeat", bytes.NewReader(body))
 	if err != nil {
 		return
@@ -521,10 +527,19 @@ func (c *Collector) heartbeat(ctx context.Context) {
 		return
 	}
 	var hr struct {
-		ConfigVersion int     `json:"config_version"`
-		Config        *string `json:"config"`
+		ConfigVersion int             `json:"config_version"`
+		Config        *string         `json:"config"`
+		ScanVersion   int             `json:"scan_version"`
+		Scan          json.RawMessage `json:"scan"`
+		ScanRequest   string          `json:"scan_request"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&hr); err != nil || hr.Config == nil || hr.ConfigVersion == ver {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&hr); err != nil {
+		return
+	}
+	if hr.ScanVersion > 0 {
+		c.scan.apply(hr.ScanVersion, hr.Scan, hr.ScanRequest)
+	}
+	if hr.Config == nil || hr.ConfigVersion == ver {
 		return
 	}
 	c.applyManaged(ctx, hr.ConfigVersion, *hr.Config)

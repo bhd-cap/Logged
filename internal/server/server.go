@@ -72,6 +72,8 @@ type Server struct {
 	Version    string
 	Started    time.Time
 	loginLimit *auth.Limiter
+	// CVE matches scanner product versions to CVEs (nil = no lookups).
+	CVE CVELookup
 
 	userCache sync.Map // id -> cachedUser
 	mux       *http.ServeMux
@@ -441,6 +443,7 @@ func (s *Server) routes() {
 	// collector + push ingest (token auth inside)
 	m.HandleFunc("POST /api/v1/ingest/collector", s.ingestCollector)
 	m.HandleFunc("POST /api/v1/collectors/heartbeat", s.collectorHeartbeat)
+	m.HandleFunc("POST /api/v1/collectors/scan-results", s.scanResults)
 	s.route("POST /api/v1/ingest/events", auth.PermIngest, s.ingestEvents)
 	s.route("POST /api/v1/tenants/{tenant}/ingest/events", auth.PermIngest, s.ingestEvents)
 	s.route("POST /api/v1/tenants/{tenant}/ingest/webhook/{source}", auth.PermIngest, s.ingestWebhook)
@@ -524,6 +527,10 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/system", auth.PermTenantsRead, s.system)
 	s.route("GET /api/v1/tenants/{tenant}/vulnerabilities", auth.PermAlertsRead, s.listVulns)
 	s.route("POST /api/v1/tenants/{tenant}/vulnerabilities", auth.PermVulnWrite, s.importVulns)
+	s.route("PATCH /api/v1/tenants/{tenant}/vulnerabilities/{id}", auth.PermVulnWrite, s.patchVuln)
+	s.route("GET /api/v1/tenants/{tenant}/scans", auth.PermAlertsRead, s.listScans)
+	s.route("GET /api/v1/tenants/{tenant}/assets", auth.PermAlertsRead, s.listAssets)
+	s.route("POST /api/v1/tenants/{tenant}/collectors/{id}/scan", auth.PermSourcesWrite, s.requestScan)
 
 	// BlackHawk OneVision integration
 	s.route("GET /api/v1/onevision/tenants", auth.PermOneVision, s.ovTenants)

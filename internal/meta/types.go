@@ -8,6 +8,7 @@
 package meta
 
 import (
+	"github.com/bhd-cap/logged/internal/scanner"
 	"time"
 
 	"github.com/bhd-cap/logged/internal/schema"
@@ -101,15 +102,16 @@ const (
 
 // CollectorStats is reported by the on-site collector heartbeat.
 type CollectorStats struct {
-	Received   uint64      `json:"received"`
-	Forwarded  uint64      `json:"forwarded"`
-	Dropped    uint64      `json:"dropped"`
-	Spooled    uint64      `json:"spooled_bytes"`
-	SpoolFiles int         `json:"spool_files"`
-	EPS        float64     `json:"eps"`
-	UptimeSec  int64       `json:"uptime_sec"`
-	Inputs     []InputStat `json:"inputs,omitempty"`
-	Sources    []string    `json:"sources,omitempty"` // device IPs seen recently
+	Received   uint64          `json:"received"`
+	Forwarded  uint64          `json:"forwarded"`
+	Dropped    uint64          `json:"dropped"`
+	Spooled    uint64          `json:"spooled_bytes"`
+	SpoolFiles int             `json:"spool_files"`
+	EPS        float64         `json:"eps"`
+	UptimeSec  int64           `json:"uptime_sec"`
+	Inputs     []InputStat     `json:"inputs,omitempty"`
+	Sources    []string        `json:"sources,omitempty"` // device IPs seen recently
+	Scan       *scanner.Status `json:"scan,omitempty"`
 }
 
 // InputStat is per-input counters.
@@ -136,7 +138,12 @@ type Collector struct {
 	Stats         CollectorStats `json:"stats"`
 	Config        string         `json:"config,omitempty"` // centrally managed inputs (YAML)
 	ConfigVersion int            `json:"config_version"`
-	CreatedAt     time.Time      `json:"created_at"`
+	// Network scanning (internal/scanner). ScanRequest is a "scan now" id the
+	// collector picks up on its next heartbeat.
+	Scan        *scanner.Settings `json:"scan,omitempty"`
+	ScanVersion int               `json:"scan_version"`
+	ScanRequest string            `json:"scan_request,omitempty"`
+	CreatedAt   time.Time         `json:"created_at"`
 }
 
 // Public strips the token hash.
@@ -349,20 +356,73 @@ type SavedSearch struct {
 
 // Vulnerability is a finding imported from a scanner (foundation for built-in scanning).
 type Vulnerability struct {
-	ID        string    `json:"id"`
-	TenantID  string    `json:"tenant_id"`
-	AssetIP   string    `json:"asset_ip,omitempty"`
-	AssetHost string    `json:"asset_host,omitempty"`
-	Port      int       `json:"port,omitempty"`
-	CVE       string    `json:"cve,omitempty"`
-	Title     string    `json:"title"`
-	Severity  uint8     `json:"severity"`
-	CVSS      float64   `json:"cvss,omitempty"`
-	EPSS      float64   `json:"epss,omitempty"`
-	KEV       bool      `json:"kev,omitempty"`
-	Scanner   string    `json:"scanner"`
-	Status    string    `json:"status"` // open, fixed, accepted
-	Solution  string    `json:"solution,omitempty"`
-	FirstSeen time.Time `json:"first_seen"`
-	LastSeen  time.Time `json:"last_seen"`
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	AssetIP     string    `json:"asset_ip,omitempty"`
+	AssetHost   string    `json:"asset_host,omitempty"`
+	Port        int       `json:"port,omitempty"`
+	Proto       string    `json:"proto,omitempty"`
+	CVE         string    `json:"cve,omitempty"`
+	Check       string    `json:"check,omitempty"` // scanner check id (lg-…, nuclei:…, "cve" for version matches)
+	Title       string    `json:"title"`
+	Severity    uint8     `json:"severity"`
+	CVSS        float64   `json:"cvss,omitempty"`
+	EPSS        float64   `json:"epss,omitempty"`
+	KEV         bool      `json:"kev,omitempty"`
+	Product     string    `json:"product,omitempty"`
+	Version     string    `json:"version,omitempty"`
+	CPE         string    `json:"cpe,omitempty"`
+	Evidence    string    `json:"evidence,omitempty"`
+	Confidence  string    `json:"confidence,omitempty"` // confirmed (observed), version (inferred from product version)
+	Scanner     string    `json:"scanner"`
+	Status      string    `json:"status"` // open, fixed, accepted
+	Note        string    `json:"note,omitempty"`
+	Solution    string    `json:"solution,omitempty"`
+	References  []string  `json:"references,omitempty"`
+	CollectorID string    `json:"collector_id,omitempty"`
+	ScanID      string    `json:"scan_id,omitempty"`
+	FirstSeen   time.Time `json:"first_seen"`
+	LastSeen    time.Time `json:"last_seen"`
+	FixedAt     time.Time `json:"fixed_at,omitzero"`
+}
+
+// ScanRun records one network scan received from a collector.
+type ScanRun struct {
+	ID            string         `json:"id"`
+	TenantID      string         `json:"tenant_id"`
+	CollectorID   string         `json:"collector_id"`
+	CollectorName string         `json:"collector_name"`
+	Requested     string         `json:"requested,omitempty"`
+	Engine        string         `json:"engine"`
+	Started       time.Time      `json:"started"`
+	Finished      time.Time      `json:"finished"`
+	Received      time.Time      `json:"received"`
+	Targets       []string       `json:"targets"`
+	Ports         int            `json:"ports"`
+	HostsScanned  int            `json:"hosts_scanned"`
+	HostsUp       int            `json:"hosts_up"`
+	Services      int            `json:"services"`
+	Findings      map[string]int `json:"findings"` // open findings on scanned hosts, by severity name
+	NewFindings   int            `json:"new_findings"`
+	FixedFindings int            `json:"fixed_findings"`
+	CVELookups    int            `json:"cve_lookups"`
+	Partial       bool           `json:"partial,omitempty"`
+	Status        string         `json:"status"` // processing, complete, error
+	Error         string         `json:"error,omitempty"`
+}
+
+// Asset is a host discovered by network scanning.
+type Asset struct {
+	ID           string            `json:"id"`
+	TenantID     string            `json:"tenant_id"`
+	IP           string            `json:"ip"`
+	Hostname     string            `json:"hostname,omitempty"`
+	OS           string            `json:"os,omitempty"`
+	Services     []scanner.Service `json:"services"`
+	OpenFindings map[string]int    `json:"open_findings"` // by severity name
+	KEV          bool              `json:"kev,omitempty"` // has an open known-exploited CVE
+	CollectorID  string            `json:"collector_id,omitempty"`
+	LastScanID   string            `json:"last_scan_id,omitempty"`
+	FirstSeen    time.Time         `json:"first_seen"`
+	LastSeen     time.Time         `json:"last_seen"`
 }

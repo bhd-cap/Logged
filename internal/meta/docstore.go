@@ -162,12 +162,20 @@ var (
 		v := d.(*Vulnerability)
 		return map[string]any{"status": v.Status, "severity": int64(v.Severity), "cve": v.CVE, "ts": v.LastSeen}
 	})}
+	KScans = &Kind{Name: "scans", Cols: []Col{{"collector_id", ColText}, {"ts", ColTime}}, index: idx(func(d any) map[string]any {
+		r := d.(*ScanRun)
+		return map[string]any{"collector_id": r.CollectorID, "ts": r.Received}
+	})}
+	KAssets = &Kind{Name: "assets", Cols: []Col{{"ip", ColText}, {"ts", ColTime}}, index: idx(func(d any) map[string]any {
+		a := d.(*Asset)
+		return map[string]any{"ip": a.IP, "ts": a.LastSeen}
+	})}
 	// KSettings holds small key/value documents (counters, checkpoints, platform settings).
 	KSettings = &Kind{Name: "settings", Cols: nil, index: idx(func(any) map[string]any { return map[string]any{} })}
 )
 
 // AllKinds lists every table (used by migrations).
-var AllKinds = []*Kind{KTenants, KUsers, KAPIKeys, KCollectors, KConnectors, KRules, KAlerts, KIncidents, KAudit, KIntel, KNotifications, KSavedSearches, KVulns, KSettings}
+var AllKinds = []*Kind{KTenants, KUsers, KAPIKeys, KCollectors, KConnectors, KRules, KAlerts, KIncidents, KAudit, KIntel, KNotifications, KSavedSearches, KVulns, KScans, KAssets, KSettings}
 
 func (k *Kind) hasCol(name string) bool {
 	if name == "updated_at" || name == "tenant_id" || name == "id" {

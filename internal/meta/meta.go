@@ -861,8 +861,7 @@ func (m *Meta) DeleteSavedSearch(ctx context.Context, sc Scope, id string) error
 
 // UpsertVulnerability merges a finding keyed by tenant + asset + CVE/title + port.
 func (m *Meta) UpsertVulnerability(ctx context.Context, v *Vulnerability) error {
-	key := strings.ToLower(strings.Join([]string{v.TenantID, v.AssetIP, v.AssetHost, v.CVE, v.Title, fmt.Sprint(v.Port)}, "|"))
-	v.ID = hashSecret(key)[:32]
+	v.ID = hashSecret(vulnKey(v))[:32]
 	now := time.Now().UTC()
 	var cur Vulnerability
 	if err := m.Docs.Get(ctx, AllScope, KVulns, v.ID, &cur); err == nil {
@@ -905,4 +904,108 @@ func (m *Meta) GetSetting(ctx context.Context, key string, out any) error {
 // PutSetting stores a global settings document.
 func (m *Meta) PutSetting(ctx context.Context, key string, v any) error {
 	return m.Docs.Put(ctx, AllScope, KSettings, "setting:"+key, "", v)
+}
+
+// vulnKey identifies a finding. Scanner findings key on the check (titles can
+// carry variable detail); imports keep the original title-based key.
+func vulnKey(v *Vulnerability) string {
+	if v.Check != "" {
+		return strings.ToLower(strings.Join([]string{v.TenantID, v.AssetIP, v.Check, v.CVE, fmt.Sprint(v.Port), v.Proto}, "|"))
+	}
+	return strings.ToLower(strings.Join([]string{v.TenantID, v.AssetIP, v.AssetHost, v.CVE, v.Title, fmt.Sprint(v.Port)}, "|"))
+}
+
+// UpsertScanFinding stores a finding seen by a scan. It returns true when the
+// finding is new or was previously marked fixed (it has come back). An
+// accepted risk stays accepted.
+func (m *Meta) UpsertScanFinding(ctx context.Context, v *Vulnerability) (bool, error) {
+	v.ID = hashSecret(vulnKey(v))[:32]
+	now := time.Now().UTC()
+	fresh := true
+	var cur Vulnerability
+	if err := m.Docs.Get(ctx, AllScope, KVulns, v.ID, &cur); err == nil {
+		v.FirstSeen, v.Note = cur.FirstSeen, cur.Note
+		switch cur.Status {
+		case "accepted":
+			v.Status, fresh = "accepted", false
+		case "fixed":
+			v.Status = "open"
+		default:
+			v.Status, fresh = "open", false
+		}
+	} else {
+		v.Status = "open"
+	}
+	if v.FirstSeen.IsZero() {
+		v.FirstSeen = now
+	}
+	if v.LastSeen.IsZero() {
+		v.LastSeen = now
+	}
+	v.FixedAt = time.Time{}
+	return fresh, m.Docs.Put(ctx, AllScope, KVulns, v.ID, v.TenantID, v)
+}
+
+// GetVulnerability fetches one finding.
+func (m *Meta) GetVulnerability(ctx context.Context, sc Scope, id string) (*Vulnerability, error) {
+	var v Vulnerability
+	if err := m.Docs.Get(ctx, sc, KVulns, id, &v); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+// PutVulnerability writes a finding as-is (status changes).
+func (m *Meta) PutVulnerability(ctx context.Context, v *Vulnerability) error {
+	return m.Docs.Put(ctx, AllScope, KVulns, v.ID, v.TenantID, v)
+}
+
+// PutScan stores a scan run.
+func (m *Meta) PutScan(ctx context.Context, r *ScanRun) error {
+	return m.Docs.Put(ctx, AllScope, KScans, r.ID, r.TenantID, r)
+}
+
+// GetScan fetches a scan run.
+func (m *Meta) GetScan(ctx context.Context, sc Scope, id string) (*ScanRun, error) {
+	var r ScanRun
+	if err := m.Docs.Get(ctx, sc, KScans, id, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ListScans lists scan runs, newest first.
+func (m *Meta) ListScans(ctx context.Context, sc Scope, collectorID string, limit int) ([]ScanRun, error) {
+	q := ListQuery{OrderBy: "ts", Desc: true, Limit: limit}
+	if collectorID != "" {
+		q.Eq = map[string]any{"collector_id": collectorID}
+	}
+	var out []ScanRun
+	err := m.Docs.List(ctx, sc, KScans, q, &out)
+	return out, err
+}
+
+// AssetID is the stable id of a scanned host.
+func AssetID(tenant, ip string) string { return hashSecret(strings.ToLower(tenant + "|" + ip))[:32] }
+
+// GetAsset fetches a scanned host by id.
+func (m *Meta) GetAsset(ctx context.Context, sc Scope, id string) (*Asset, error) {
+	var a Asset
+	if err := m.Docs.Get(ctx, sc, KAssets, id, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// PutAsset stores a scanned host.
+func (m *Meta) PutAsset(ctx context.Context, a *Asset) error {
+	a.ID = AssetID(a.TenantID, a.IP)
+	return m.Docs.Put(ctx, AllScope, KAssets, a.ID, a.TenantID, a)
+}
+
+// ListAssets lists scanned hosts, most recently seen first.
+func (m *Meta) ListAssets(ctx context.Context, sc Scope, limit int) ([]Asset, error) {
+	var out []Asset
+	err := m.Docs.List(ctx, sc, KAssets, ListQuery{OrderBy: "ts", Desc: true, Limit: limit}, &out)
+	return out, err
 }

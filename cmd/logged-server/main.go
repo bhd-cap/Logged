@@ -35,6 +35,7 @@ import (
 	"github.com/bhd-cap/logged/internal/parse"
 	"github.com/bhd-cap/logged/internal/server"
 	"github.com/bhd-cap/logged/internal/store"
+	"github.com/bhd-cap/logged/internal/vulndb"
 )
 
 var version = "1.0.0-dev"
@@ -193,6 +194,11 @@ func run(demoMode bool, listen string) error {
 		DownloadsDir:   env("LOGGED_DOWNLOADS_DIR", "/usr/share/logged/downloads"),
 		FrameAncestors: strings.FieldsFunc(env("LOGGED_FRAME_ANCESTORS", ""), func(r rune) bool { return r == ',' || r == ' ' })}
 	srv := server.New(cfg, m, st, pipe, eng, corr, nd, conns, sess, entra, version)
+	// CVE matching for scanner results: Shodan CVEDB by default (free, no key);
+	// any CVEDB-compatible mirror via LOGGED_CVEDB_URL; off in demo mode.
+	if cveMode := env("LOGGED_CVE_LOOKUP", map[bool]string{true: "off", false: "on"}[demoMode]); cveMode != "off" {
+		srv.CVE = vulndb.New(env("LOGGED_CVEDB_URL", ""))
+	}
 
 	if demoMode {
 		if os.Getenv("GOMEMLIMIT") == "" {

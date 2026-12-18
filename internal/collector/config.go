@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bhd-cap/logged/internal/scanner"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,6 +25,8 @@ type Config struct {
 	Inputs  []InputConfig `yaml:"inputs"`
 	Sources []SourceHint  `yaml:"sources"`
 	Filters []FilterRule  `yaml:"filters"`
+	// Scanner is used until the cloud sends central scan settings.
+	Scanner *scanner.Settings `yaml:"scanner"`
 }
 
 // CloudConfig points at the Logged cloud.
@@ -154,6 +157,11 @@ func (c *Config) Validate() error {
 	}
 	if !strings.HasPrefix(c.Cloud.Token, "lgc_") {
 		return errors.New("cloud.token must be a collector token (lgc_…)")
+	}
+	if c.Scanner != nil {
+		if err := c.Scanner.Validate(); err != nil {
+			return fmt.Errorf("scanner: %w", err)
+		}
 	}
 	if _, err := time.ParseDuration(c.Cloud.FlushInterval); err != nil {
 		return fmt.Errorf("cloud.flush_interval: %w", err)

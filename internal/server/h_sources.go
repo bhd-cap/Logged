@@ -2,9 +2,11 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"github.com/bhd-cap/logged/internal/scanner"
 	"io"
 	"net/http"
 	"strconv"
@@ -114,12 +116,35 @@ func (s *Server) updateCollector(w http.ResponseWriter, r *http.Request, rc *req
 		return err
 	}
 	var b struct {
-		Name   *string `json:"name"`
-		Site   *string `json:"site"`
-		Config *string `json:"config"`
+		Name   *string         `json:"name"`
+		Site   *string         `json:"site"`
+		Config *string         `json:"config"`
+		Scan   json.RawMessage `json:"scan"` // scanner.Settings, or null to remove; absent = unchanged
 	}
 	if err := decode(r, &b); err != nil {
 		return err
+	}
+	if len(b.Scan) > 0 {
+		var set *scanner.Settings
+		if string(b.Scan) != "null" {
+			set = &scanner.Settings{}
+			dec := json.NewDecoder(bytes.NewReader(b.Scan))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(set); err != nil {
+				return errf(400, "scan: %v", err)
+			}
+			if err := set.Validate(); err != nil {
+				return errf(400, "scan: %v", err)
+			}
+			if set.AllowPublic && !rc.P.IsProvider() {
+				return errf(403, "only BlackHawk staff can allow scanning of public addresses")
+			}
+			if set.Nuclei != nil && strings.ContainsAny(set.Nuclei.Path, " ;|&$`") {
+				return errf(400, "scan: nuclei path may not contain shell characters")
+			}
+		}
+		c.Scan = set
+		c.ScanVersion++
 	}
 	if b.Name != nil {
 		c.Name = *b.Name
@@ -265,6 +290,7 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 		Hostname      string              `json:"hostname"`
 		IP            string              `json:"ip"`
 		ConfigVersion int                 `json:"config_version"`
+		ScanVersion   int                 `json:"scan_version"`
 		Stats         meta.CollectorStats `json:"stats"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&b); err != nil {
@@ -283,6 +309,13 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"server_time": time.Now().UTC(), "config_version": c.ConfigVersion, "collector_id": c.ID, "tenant_id": c.TenantID}
 	if c.ConfigVersion != b.ConfigVersion {
 		resp["config"] = c.Config
+	}
+	if c.ScanVersion > 0 {
+		resp["scan_version"] = c.ScanVersion
+		resp["scan_request"] = c.ScanRequest
+		if c.ScanVersion != b.ScanVersion {
+			resp["scan"] = c.Scan // null switches scanning off
+		}
 	}
 	writeJSON(w, 200, resp)
 }

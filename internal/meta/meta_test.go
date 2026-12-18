@@ -190,6 +190,52 @@ func conformance(t *testing.T, m *Meta) {
 	if !v2.FirstSeen.Equal(first) || v2.ID != v.ID {
 		t.Fatal("vuln upsert")
 	}
+	// Scanner findings: accepted stays accepted, fixed reopens
+	sf := &Vulnerability{TenantID: "acme", AssetIP: "10.0.0.9", Check: "lg-telnet", Port: 23, Proto: "tcp", Title: "Telnet", Severity: 3, Scanner: "logged"}
+	if fresh, err := m.UpsertScanFinding(ctx, sf); err != nil || !fresh {
+		t.Fatalf("scan finding: %v %v", fresh, err)
+	}
+	sf.Title = "Telnet is enabled (new wording)" // title changes must not create a second finding
+	if fresh, _ := m.UpsertScanFinding(ctx, sf); fresh {
+		t.Fatal("re-detection counted as new")
+	}
+	gv, _ := m.GetVulnerability(ctx, TenantScope("acme"), sf.ID)
+	gv.Status, gv.Note = "fixed", ""
+	_ = m.PutVulnerability(ctx, gv)
+	if fresh, _ := m.UpsertScanFinding(ctx, sf); !fresh || sf.Status != "open" {
+		t.Fatal("fixed finding did not reopen")
+	}
+	gv, _ = m.GetVulnerability(ctx, TenantScope("acme"), sf.ID)
+	gv.Status = "accepted"
+	_ = m.PutVulnerability(ctx, gv)
+	if fresh, _ := m.UpsertScanFinding(ctx, sf); fresh || sf.Status != "accepted" {
+		t.Fatal("accepted finding changed status")
+	}
+	if _, err := m.GetVulnerability(ctx, TenantScope("globex"), sf.ID); err == nil {
+		t.Fatal("finding visible to another tenant")
+	}
+	// Scan runs and assets
+	for i, id := range []string{"run1", "run2"} {
+		r := &ScanRun{ID: id, TenantID: "acme", CollectorID: "c1", Status: "complete", Received: time.Now().Add(time.Duration(i) * time.Minute)}
+		if err := m.PutScan(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rs, err := m.ListScans(ctx, TenantScope("acme"), "c1", 10); err != nil || len(rs) != 2 || rs[0].ID != "run2" {
+		t.Fatalf("scans: %v %v", rs, err)
+	}
+	if rs, _ := m.ListScans(ctx, TenantScope("globex"), "", 10); len(rs) != 0 {
+		t.Fatal("scans leaked across tenants")
+	}
+	if err := m.PutAsset(ctx, &Asset{TenantID: "acme", IP: "10.0.0.9", OS: "Cisco IOS", LastSeen: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if as, err := m.ListAssets(ctx, TenantScope("acme"), 10); err != nil || len(as) != 1 || as[0].ID != AssetID("acme", "10.0.0.9") {
+		t.Fatalf("assets: %v %v", as, err)
+	}
+	if as, _ := m.ListAssets(ctx, TenantScope("globex"), 10); len(as) != 0 {
+		t.Fatal("assets leaked across tenants")
+	}
 	// Audit
 	_ = m.Audit(ctx, AuditEntry{TenantID: "acme", UserID: u.ID, Action: "login", Resource: "session"})
 	if es, _ := m.ListAudit(ctx, TenantScope("acme"), time.Time{}, 10); len(es) != 1 {
