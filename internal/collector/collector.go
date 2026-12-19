@@ -33,6 +33,7 @@ var Version = "1.0.0-dev"
 
 // Collector runs inputs and forwards to the cloud.
 type Collector struct {
+	inputWG  sync.WaitGroup // running inputs
 	cfg      *Config
 	http     *http.Client
 	out      chan schema.RawEvent
@@ -137,6 +138,7 @@ func (c *Collector) Run(ctx context.Context) error {
 		ri.cancel()
 	}
 	c.mu.Unlock()
+	c.inputWG.Wait() // inputs save their positions on the way out
 	wg.Wait()
 	return nil
 }
@@ -148,7 +150,9 @@ func (c *Collector) startInput(ctx context.Context, cfg InputConfig, managed boo
 	c.mu.Lock()
 	c.inputs[cfg.Name] = ri
 	c.mu.Unlock()
+	c.inputWG.Add(1)
 	go func() {
+		defer c.inputWG.Done()
 		for ictx.Err() == nil {
 			err := ri.in.run(ictx, c.emit, c.cfg.Spool.Dir)
 			if ictx.Err() != nil {
