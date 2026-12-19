@@ -52,6 +52,40 @@ func NewIntelSet(inds []meta.Indicator) *IntelSet {
 // Len returns the number of indexed indicators.
 func (s *IntelSet) Len() int { return s.count }
 
+// Scopes reports which clients an active indicator applies to ("" = all).
+// With a threat, only indicators filed under that threat count.
+func (s *IntelSet) Scopes(typ, v string, threat ...string) []string {
+	if s == nil {
+		return nil
+	}
+	v = strings.ToLower(strings.TrimSpace(v))
+	var out []string
+	if typ == "cidr" {
+		for _, c := range s.cidrs {
+			if strings.EqualFold(c.ind.Value, v) && sameThreat(c.ind, threat) {
+				out = append(out, c.ind.TenantID)
+			}
+		}
+		return out
+	}
+	switch typ {
+	case "url":
+		v = strings.TrimSuffix(v, "/")
+	case "domain":
+		v = strings.TrimSuffix(v, ".")
+	}
+	for _, i := range s.exact[typ+"|"+v] {
+		if sameThreat(i, threat) {
+			out = append(out, i.TenantID)
+		}
+	}
+	return out
+}
+
+func sameThreat(i meta.Indicator, threat []string) bool {
+	return len(threat) == 0 || strings.EqualFold(i.Threat, threat[0])
+}
+
 func (s *IntelSet) lookup(typ, v, tenant string) *meta.Indicator {
 	for _, i := range s.exact[typ+"|"+v] {
 		if i.TenantID == "" || i.TenantID == tenant {
@@ -127,7 +161,7 @@ func (s *IntelSet) Match(ev *schema.Event) []Detection {
 		}
 		d := Detection{
 			TenantID: ev.TenantID, RuleID: "intel-" + h.ind.Type, RuleName: "Threat intelligence match",
-			Title:       "Threat intel match: " + h.value + " (" + firstNonEmpty(h.ind.Source, "intel") + ")",
+			Title:       "Threat intel match: " + h.value + " (" + intelLabel(h.ind) + ")",
 			Description: firstNonEmpty(h.ind.Description, "Observable matched a threat intelligence indicator.") + " Field: " + h.field + ".",
 			Severity:    sev, Source: "intel", Tactics: []string{"command-and-control"}, Time: ev.Timestamp,
 			Entities: map[string][]string{}, Dedup: 6 * time.Hour, Events: []schema.Event{evidenceCopy(ev)},
@@ -145,4 +179,13 @@ func (s *IntelSet) Match(ev *schema.Event) []Detection {
 		out = append(out, d)
 	}
 	return out
+}
+
+// intelLabel names the threat and where the indicator came from.
+func intelLabel(i *meta.Indicator) string {
+	src := firstNonEmpty(i.Source, "intel")
+	if i.Threat != "" && !strings.EqualFold(i.Threat, src) {
+		return i.Threat + ", " + src
+	}
+	return src
 }

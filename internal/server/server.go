@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bhd-cap/logged/internal/intelfeed"
 	"github.com/bhd-cap/logged/internal/mailer"
 	"io"
 	"io/fs"
@@ -77,6 +78,12 @@ type Server struct {
 	CVE CVELookup
 	// MailHook replaces delivery in tests.
 	MailHook func(mailer.Config, mailer.Message) error
+	// FeedFetch replaces threat-intel downloads (demo and tests).
+	FeedFetch func(ctx context.Context, f intelfeed.Feed, key string) ([]intelfeed.Item, error)
+
+	feedMu    sync.Mutex
+	feedStage map[string]*stagedFeed // feed id -> latest pull, cached from settings
+	feedPulls sync.Map               // feed id -> struct{} while a pull runs
 
 	userCache sync.Map // id -> cachedUser
 	mux       *http.ServeMux
@@ -516,6 +523,16 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/intel", auth.PermRulesRead, s.listIntel)
 	s.route("POST /api/v1/intel", auth.PermIntelWrite, s.addIntel)
 	s.route("DELETE /api/v1/intel/{id}", auth.PermIntelWrite, s.deleteIntel)
+	s.route("GET /api/v1/intel/feeds", auth.PermIntelWrite, s.listFeeds)
+	s.route("POST /api/v1/intel/feeds", auth.PermPlatform, s.addCustomFeed)
+	s.route("PUT /api/v1/intel/feeds/{id}", auth.PermPlatform, s.putFeed)
+	s.route("DELETE /api/v1/intel/feeds/{id}", auth.PermPlatform, s.deleteFeed)
+	s.route("POST /api/v1/intel/feeds/{id}/pull", auth.PermIntelWrite, s.pullFeedNow)
+	s.route("PUT /api/v1/intel/feed-keys", auth.PermPlatform, s.putFeedKey)
+	s.route("GET /api/v1/intel/threats", auth.PermIntelWrite, s.listThreats)
+	s.route("GET /api/v1/intel/threats/indicators", auth.PermIntelWrite, s.threatIndicators)
+	s.route("POST /api/v1/intel/apply", auth.PermIntelWrite, s.applyThreats)
+	s.route("POST /api/v1/intel/withdraw", auth.PermIntelWrite, s.withdrawThreat)
 	s.route("GET /api/v1/notifications", auth.PermNotifyWrite, s.listNotifications)
 	s.route("POST /api/v1/notifications", auth.PermNotifyWrite, s.createNotification)
 	s.route("DELETE /api/v1/notifications/{id}", auth.PermNotifyWrite, s.deleteNotification)

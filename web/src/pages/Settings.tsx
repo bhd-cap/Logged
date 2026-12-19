@@ -4,6 +4,7 @@ import { api, useApi } from '../lib/api';
 import { useSession } from '../lib/session';
 import { ago, bytes, compact, stamp, titleCase } from '../lib/format';
 import { PageHead } from '../components/Shell';
+import { Intel } from './Intel';
 import { Panel, Button, Input, Field, Modal, Table, Status, Select, Copyable, toast, Textarea, ErrorNote, Mono, cx, Empty, Segmented } from '../components/ui';
 
 const ROLES = [
@@ -286,34 +287,6 @@ function Channels() {
         {isProvider && <Field label="Client"><Select value={v.tenant_id} onChange={(x) => setV({ ...v, tenant_id: x })} options={[{ value: '', label: 'All clients' }, ...(me?.tenants ?? []).map((t) => ({ value: t.ID, label: t.Name }))]} /></Field>}
       </Modal>
     </Panel>
-  );
-}
-
-function Intel() {
-  const { data, reload } = useApi<{ indicators: any[]; loaded: number }>('/api/v1/intel?limit=1000');
-  const [text, setText] = useState('');
-  const [source, setSource] = useState('');
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-4">
-      <Panel title="Threat intelligence" aside={<span>{data?.loaded ?? 0} active indicators</span>}>
-        <Table dense rows={data?.indicators ?? []} cols={[
-          { key: 'type', label: 'Type' }, { key: 'value', label: 'Indicator', render: (i) => <Mono>{i.value}</Mono> },
-          { key: 'source', label: 'Source' }, { key: 'description', label: 'Note', render: (i) => <span className="text-ink-2">{i.description}</span> },
-          { key: 'x', label: '', render: (i) => <Button kind="quiet" onClick={async () => { await api(`/api/v1/intel/${i.id}`, { method: 'DELETE' }); reload(); }}>Remove</Button> },
-        ]} />
-      </Panel>
-      <Panel title="Add indicators">
-        <form className="flex flex-col gap-2" onSubmit={async (e) => {
-          e.preventDefault();
-          try { const r = await api<any>('/api/v1/intel', { method: 'POST', body: { text, source: source || 'manual', expires_days: 90 } }); toast(`Added ${r.added}${r.rejected?.length ? `, rejected ${r.rejected.length}` : ''}`); setText(''); reload(); } catch (x: any) { toast(x.message, 'err'); }
-        }}>
-          <Textarea rows={8} value={text} onChange={(e) => setText(e.target.value)} className="font-mono" placeholder={'One per line: IPs, CIDRs, domains, URLs or file hashes\n203.0.113.66\nbad-domain.example'} aria-label="Indicators" />
-          <Input value={source} onChange={(e) => setSource(e.target.value)} placeholder="Source, e.g. CISA AIS" aria-label="Source" />
-          <p className="text-[12.5px] text-ink-3">Indicators match every new event across all clients and expire after 90 days.</p>
-          <Button kind="primary" className="self-end">Add indicators</Button>
-        </form>
-      </Panel>
-    </div>
   );
 }
 

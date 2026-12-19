@@ -372,6 +372,13 @@ type Indicator struct {
 	Description string    `json:"description,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at,omitzero"`
 	CreatedAt   time.Time `json:"created_at"`
+	// From a threat-intel feed: the threat it belongs to (malware family,
+	// botnet, phishing), the feed, its confidence and a reference link.
+	Threat     string    `json:"threat,omitempty"`
+	FeedID     string    `json:"feed_id,omitempty"`
+	Confidence int       `json:"confidence,omitempty"`
+	Ref        string    `json:"ref,omitempty"`
+	LastSeen   time.Time `json:"last_seen,omitzero"`
 }
 
 // Notification is an outbound channel for alerts/incidents.

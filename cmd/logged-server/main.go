@@ -227,6 +227,26 @@ func run(demoMode bool, listen string) error {
 		}
 	}
 
+	// Threat-intel feeds: chosen in Settings > Threat intel, or headless with
+	// LOGGED_INTEL_FEEDS="feodo:auto,spamhaus-drop:auto,threatfox" (review is
+	// the default mode) plus LOGGED_ABUSECH_KEY / LOGGED_OTX_KEY.
+	feedKeys := map[string]string{"abusech": os.Getenv("LOGGED_ABUSECH_KEY"), "otx": os.Getenv("LOGGED_OTX_KEY")}
+	feedSubs := map[string]string{}
+	for _, f := range strings.Split(env("LOGGED_INTEL_FEEDS", ""), ",") {
+		if id, mode, _ := strings.Cut(strings.TrimSpace(f), ":"); id != "" {
+			feedSubs[id] = mode
+		}
+	}
+	if demoMode {
+		srv.FeedFetch = demo.FeedItems // no downloads in the demo
+		feedKeys = map[string]string{"abusech": "demo"}
+		feedSubs = map[string]string{"threatfox": "review", "urlhaus": "review", "malwarebazaar": "review", "feodo": "auto",
+			"spamhaus-drop": "auto", "tor-exits": "review", "openphish": "review"}
+	}
+	if err := srv.ConfigureFeeds(ctx, feedKeys, feedSubs); err != nil {
+		return fmt.Errorf("intel feeds: %w", err)
+	}
+
 	wg := pipe.Start(ctx)
 	go nd.Run(ctx)
 	if demoMode {
@@ -235,6 +255,7 @@ func run(demoMode bool, listen string) error {
 		go conns.Start(ctx)
 	}
 	go housekeeping(ctx, srv, mem, st, m)
+	go srv.RunFeeds(ctx)
 
 	hs := &http.Server{Addr: listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 120 * time.Second,
 		WriteTimeout: 120 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 1 << 20}

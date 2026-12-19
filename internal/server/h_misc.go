@@ -20,12 +20,28 @@ import (
 // ---------------------------------------------------------------------------
 // threat intel
 
+// GET /intel?q=&limit= — newest first; counts cover everything in reach.
 func (s *Server) listIntel(w http.ResponseWriter, r *http.Request, rc *reqCtx) error {
-	inds, err := s.Meta.ListIndicators(r.Context(), rc.MS, intParam(r, "limit", 500, 10000))
+	inds, err := s.Meta.ListIndicators(r.Context(), rc.MS, 0)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"indicators": inds, "loaded": s.Engine.Intel().Len()})
+	limit := intParam(r, "limit", 500, 10000)
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	bySource := map[string]int{}
+	out := make([]meta.Indicator, 0, min(limit, len(inds)))
+	matched := 0
+	for _, i := range inds {
+		bySource[firstNonEmpty(i.Source, "manual")]++
+		if q != "" && !strings.Contains(strings.ToLower(i.Value), q) && !strings.Contains(strings.ToLower(i.Threat), q) && !strings.Contains(strings.ToLower(i.Source), q) {
+			continue
+		}
+		matched++
+		if len(out) < limit {
+			out = append(out, i)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"indicators": out, "matched": matched, "total": len(inds), "by_source": bySource, "loaded": s.Engine.Intel().Len()})
 	return nil
 }
 
