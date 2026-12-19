@@ -4,7 +4,7 @@ import { api, useApi } from '../lib/api';
 import { useSession } from '../lib/session';
 import { ago, bytes, compact, stamp, titleCase } from '../lib/format';
 import { PageHead } from '../components/Shell';
-import { Panel, Button, Input, Field, Modal, Table, Status, Select, Copyable, toast, Textarea, ErrorNote, Mono, cx, Empty } from '../components/ui';
+import { Panel, Button, Input, Field, Modal, Table, Status, Select, Copyable, toast, Textarea, ErrorNote, Mono, cx, Empty, Segmented } from '../components/ui';
 
 const ROLES = [
   ['mssp_admin', 'BlackHawk admin'], ['mssp_analyst', 'BlackHawk analyst'], ['mssp_viewer', 'BlackHawk viewer'],
@@ -65,31 +65,160 @@ function Clients() {
   );
 }
 
-function Users() {
-  const { me, isProvider } = useSession();
-  const { data, reload } = useApi<{ users: any[] }>('/api/v1/users');
-  const [inv, setInv] = useState(false);
-  const [v, setV] = useState({ email: '', name: '', role: isProvider ? 'mssp_analyst' : 'tenant_viewer', tenant_id: '' });
-  const tenants = me?.tenants ?? [];
+const SIGN_IN = [
+  { value: '', label: 'Best available' },
+  { value: 'entra', label: 'Microsoft work account' },
+  { value: 'local', label: 'Password and authenticator app' },
+];
+
+function signInLabel(u: any) {
+  if (u.source === 'demo') return 'Demo sign-in';
+  if (u.sign_in === 'local' || (!u.sign_in && u.has_password)) return u.mfa ? 'Password + authenticator' : u.has_password ? 'Password only' : 'Password + authenticator';
+  return 'Microsoft';
+}
+
+function userState(u: any) {
+  if (u.disabled) return <Status s="disabled" label="Disabled" />;
+  if (u.invite_pending) {
+    const expired = new Date(u.invite_expires).getTime() < Date.now();
+    return expired ? <Status s="error" label="Invitation expired" /> : <span title={`Expires ${stamp(u.invite_expires)}`}><Status s="new" label="Invited" /></span>;
+  }
+  return <Status s="active" label="Active" />;
+}
+
+/** Shown when an invitation couldn't be emailed: the admin passes the link on. */
+function InviteLink({ res }: { res: any }) {
   return (
-    <Panel title="Users" aside={<Button kind="primary" onClick={() => setInv(true)}>Invite user</Button>}>
-      <p className="text-[13px] text-ink-2 mb-3">People sign in with Microsoft. Invited users get the role set here; roles assigned as Entra app roles (Logged.MSSP.* or Logged.Tenant.*) take precedence.</p>
+    <div className="flex flex-col gap-2">
+      <p className="text-[13.5px]">{res.error ? res.error + '. ' : "Email isn't set up yet, so the invitation wasn't sent. "}Send this link to the person yourself. It works once and expires {stamp(res.expires)}.</p>
+      <Copyable value={res.link} />
+      <p className="text-[12.5px] text-ink-3">Anyone with the link can claim the account, so send it only to them. BlackHawk admins can set up email under Settings, Email.</p>
+    </div>
+  );
+}
+
+function Users() {
+  const { me, isProvider, can } = useSession();
+  const { data, reload } = useApi<{ users: any[] }>('/api/v1/users');
+  const blank = { email: '', name: '', role: isProvider ? 'mssp_analyst' : 'tenant_viewer', tenant_id: '', sign_in: '' };
+  const [inv, setInv] = useState(false);
+  const [v, setV] = useState(blank);
+  const [link, setLink] = useState<any>(null);
+  const tenants = me?.tenants ?? [];
+  const done = (res: any, email: string) => {
+    if (res?.sent) toast(`Invitation sent to ${email}`);
+    else if (res?.link) setLink(res);
+    reload();
+  };
+  const resend = async (u: any) => {
+    const reset = !u.invite_pending && u.has_password;
+    if (reset && !confirm(`Send ${u.email} a link to set a new password and authenticator? Their current password stops working once they use it.`)) return;
+    try { const r = await api<any>(`/api/v1/users/${u.id}/invite`, { method: 'POST', body: {} }); done(r.invite, u.email); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return (
+    <Panel title="Users" aside={<Button kind="primary" onClick={() => { setV(blank); setInv(true); }}>Invite user</Button>}>
+      <p className="text-[13px] text-ink-2 mb-3 max-w-[90ch]">
+        Invited people get an email with a one-time link. With a Microsoft work account they sign in through Entra ID, and roles assigned as Entra app roles (Logged.MSSP.* or Logged.Tenant.*) take precedence over the role set here.
+        Anyone else sets a Logged password and an authenticator app.
+      </p>
       <Table rows={data?.users ?? []} cols={[
         { key: 'email', label: 'User', render: (u) => <div>{u.name || u.email}<div className="text-[12px] text-ink-3">{u.email}</div></div> },
         { key: 'role', label: 'Role', render: (u) => roleName(u.role) },
         { key: 'tenant_id', label: 'Organization', render: (u) => u.tenant_id ? tenants.find((t) => t.ID === u.tenant_id)?.Name ?? u.tenant_id : 'BlackHawk Data' },
-        { key: 'source', label: 'Added by', render: (u) => titleCase(u.source || 'invited') },
+        { key: 'sign_in', label: 'Signs in with', render: (u) => <span className={cx(signInLabel(u) === 'Password only' && 'text-sev-medium')}>{signInLabel(u)}</span> },
+        { key: 'state', label: 'Status', render: userState },
         { key: 'last_login', label: 'Last sign-in', render: (u) => <span className="text-ink-2">{ago(u.last_login)}</span> },
-        { key: 'x', label: '', render: (u) => u.id !== me?.principal.id && <Button kind="quiet" onClick={async () => { await api(`/api/v1/users/${u.id}`, { method: 'PATCH', body: { disabled: !u.disabled } }); reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</Button> },
+        { key: 'x', label: '', render: (u) => u.id !== me?.principal.id && can('users:write') && (
+          <div className="flex justify-end gap-1">
+            {!u.disabled && (u.invite_pending || signInLabel(u) !== 'Microsoft') && (
+              <Button kind="quiet" onClick={() => resend(u)}>{u.invite_pending ? 'Resend invitation' : 'Reset sign-in'}</Button>
+            )}
+            <Button kind="quiet" onClick={async () => { await api(`/api/v1/users/${u.id}`, { method: 'PATCH', body: { disabled: !u.disabled } }); reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</Button>
+          </div>
+        ) },
       ]} />
       <Modal open={inv} onClose={() => setInv(false)} title="Invite a user" footer={<Button kind="primary" onClick={async () => {
-        try { await api('/api/v1/users', { method: 'POST', body: v }); toast('User invited'); setInv(false); reload(); } catch (e: any) { toast(e.message, 'err'); }
-      }}>Invite</Button>}>
+        try { const r = await api<any>('/api/v1/users', { method: 'POST', body: v }); setInv(false); done(r.invite, r.user.email); } catch (e: any) { toast(e.message, 'err'); }
+      }}>Send invitation</Button>}>
         <Field label="Work email"><Input type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></Field>
         <Field label="Name"><Input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
         <Field label="Role"><Select value={v.role} onChange={(r) => setV({ ...v, role: r })} options={(isProvider ? ROLES : ROLES.slice(3)).map(([k, l]) => ({ value: k, label: l }))} /></Field>
         {isProvider && v.role.startsWith('tenant') && <Field label="Client"><Select value={v.tenant_id} onChange={(x) => setV({ ...v, tenant_id: x })} options={[{ value: '', label: 'Choose a client' }, ...tenants.map((t) => ({ value: t.ID, label: t.Name }))]} /></Field>}
+        <Field label="Signs in with" hint="Best available uses Microsoft when Entra ID is set up for this organization, and a password with an authenticator app otherwise.">
+          <Select value={v.sign_in} onChange={(x) => setV({ ...v, sign_in: x })} options={SIGN_IN} />
+        </Field>
       </Modal>
+      <Modal open={!!link} onClose={() => setLink(null)} title="Send the invitation link" footer={<Button kind="primary" onClick={() => setLink(null)}>Done</Button>}>
+        {link && <InviteLink res={link} />}
+      </Modal>
+    </Panel>
+  );
+}
+
+function Email() {
+  const { me } = useSession();
+  const { data, reload } = useApi<any>('/api/v1/settings/email');
+  const [v, setV] = useState<any>(null);
+  const [to, setTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const c = v ?? { provider: 'smtp', port: 587, security: 'starttls', ...(data?.config ?? {}) };
+  const set = (k: string, x: any) => setV({ ...c, [k]: x });
+  const save = async () => {
+    setBusy(true);
+    try { await api('/api/v1/settings/email', { method: 'PUT', body: c }); toast('Email settings saved'); setV(null); reload(); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  const test = async () => {
+    setBusy(true);
+    try {
+      const r = await api<any>('/api/v1/settings/email/test', { method: 'POST', body: { to: to || me?.principal.email } });
+      r.ok ? toast(`Test email sent to ${r.to}`) : toast(r.error, 'err');
+    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  if (!data) return null;
+  return (
+    <Panel title="Email" aside={data.configured ? <Status s="active" label={data.source === 'environment' ? 'Set by server environment' : 'Set up'} /> : <Status s="pending" label="Not set up" />}>
+      <div className="max-w-[640px] flex flex-col gap-3">
+        <p className="text-[13px] text-ink-2">Logged sends invitations and sign-in reset links from this address. Alert notifications use the channels under Notifications.</p>
+        {data.source === 'environment' && <p className="text-[13px] text-ink-2">These values come from the server's LOGGED_SMTP_* environment variables. Saving here takes precedence.</p>}
+        <div><Segmented value={c.provider} onChange={(x) => set('provider', x)} label="Send with" options={[{ value: 'smtp', label: 'SMTP server' }, { value: 'graph', label: 'Microsoft 365 (Graph API)' }]} /></div>
+        {c.provider === 'smtp' ? (
+          <>
+            <div className="grid grid-cols-[1fr_110px] gap-3">
+              <Field label="SMTP server"><Input value={c.host ?? ''} placeholder="smtp.office365.com" onChange={(e) => set('host', e.target.value)} /></Field>
+              <Field label="Port"><Input type="number" value={c.port ?? 587} onChange={(e) => set('port', Number(e.target.value))} /></Field>
+            </div>
+            <Field label="Encryption"><Select value={c.security ?? 'starttls'} onChange={(x) => set('security', x)} options={[{ value: 'starttls', label: 'STARTTLS (port 587)' }, { value: 'tls', label: 'TLS from the start (port 465)' }, { value: 'none', label: 'None (internal relay only)' }]} /></Field>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Username" hint="Leave blank for a relay that doesn't need sign-in."><Input autoComplete="off" value={c.username ?? ''} onChange={(e) => set('username', e.target.value)} /></Field>
+              <Field label="Password" hint={data.password_set ? 'Saved. Leave blank to keep it.' : undefined}><Input type="password" autoComplete="new-password" value={c.password ?? ''} onChange={(e) => set('password', e.target.value)} /></Field>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-[13px] text-ink-2">Register an app in the BlackHawk Entra tenant with the Microsoft Graph <span className="text-ink">Mail.Send</span> application permission, then limit it to the sending mailbox with an application access policy.</p>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Directory (tenant) ID"><Input className="font-mono" value={c.tenant_id ?? ''} onChange={(e) => set('tenant_id', e.target.value)} /></Field>
+              <Field label="Application (client) ID"><Input className="font-mono" value={c.client_id ?? ''} onChange={(e) => set('client_id', e.target.value)} /></Field>
+            </div>
+            <Field label="Client secret" hint={data.client_secret_set ? 'Saved. Leave blank to keep it.' : undefined}><Input type="password" autoComplete="new-password" value={c.client_secret ?? ''} onChange={(e) => set('client_secret', e.target.value)} /></Field>
+          </>
+        )}
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label={c.provider === 'graph' ? 'Send as mailbox' : 'From address'}><Input type="email" value={c.from ?? ''} placeholder="soc@example.com" onChange={(e) => set('from', e.target.value)} /></Field>
+          <Field label="From name"><Input value={c.from_name ?? ''} placeholder="BlackHawk SOC" onChange={(e) => set('from_name', e.target.value)} /></Field>
+        </div>
+        <div className="flex flex-wrap items-end gap-2 pt-1">
+          <Button kind="primary" disabled={busy} onClick={save}>Save email settings</Button>
+          {data.configured && <>
+            <span className="flex-1" />
+            <Input aria-label="Send a test to" className="w-56" type="email" placeholder={me?.principal.email} value={to} onChange={(e) => setTo(e.target.value)} />
+            <Button disabled={busy || !!v} title={v ? 'Save your changes first' : undefined} onClick={test}>Send test email</Button>
+          </>}
+        </div>
+        {data.configured && data.source === 'settings' && (
+          <p className="text-[12.5px] text-ink-3">To stop sending email, <button className="text-sky" onClick={async () => { if (confirm('Remove the email settings? Invitations will show a link to pass on instead.')) { await api('/api/v1/settings/email', { method: 'PUT', body: { clear: true } }); setV(null); reload(); } }}>remove these settings</button>.</p>
+        )}
+      </div>
     </Panel>
   );
 }
@@ -222,7 +351,7 @@ function Usage() {
 export default function Settings() {
   const { isProvider, can } = useSession();
   const tabs: [string, string, boolean][] = [
-    ['clients', 'Clients', isProvider && can('tenants:write')], ['users', 'Users', can('users:read')], ['keys', 'API keys', can('apikeys:write')],
+    ['clients', 'Clients', isProvider && can('tenants:write')], ['users', 'Users', can('users:read')], ['email', 'Email', can('platform:write')], ['keys', 'API keys', can('apikeys:write')],
     ['notifications', 'Notifications', can('notifications:write')], ['intel', 'Threat intel', can('rules:read')], ['audit', 'Audit log', can('audit:read')],
     ['usage', 'Usage', can('usage:read')],
   ];
@@ -239,6 +368,7 @@ export default function Settings() {
         <Route index element={<Navigate to={visible[0]?.[0] ?? 'users'} replace />} />
         <Route path="clients" element={<Clients />} />
         <Route path="users" element={<Users />} />
+        <Route path="email" element={<Email />} />
         <Route path="keys" element={<Keys />} />
         <Route path="notifications" element={<Channels />} />
         <Route path="intel" element={<Intel />} />

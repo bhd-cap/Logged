@@ -6,6 +6,7 @@ import { SessionProvider, useSession } from './lib/session';
 import { Shell } from './components/Shell';
 import { Toaster } from './components/ui';
 import Login from './pages/Login';
+import Invite from './pages/Invite';
 import Fleet from './pages/Fleet';
 import Overview from './pages/Overview';
 import { IncidentList, IncidentDetail } from './pages/Incidents';
@@ -40,6 +41,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <SessionProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/invite" element={<Invite />} />
           <Route element={<Shell />}>
             <Route index element={<Home />} />
             <Route path="/fleet" element={<Fleet />} />

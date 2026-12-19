@@ -26,6 +26,8 @@ export default function Login() {
   const [cfg, setCfg] = useState<AuthCfg | null>(null);
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
+  const [code, setCode] = useState('');
+  const [mfa, setMfa] = useState(false);
   const [err, setErr] = useState(sp.get('error') ?? '');
   const [busy, setBusy] = useState(false);
   const ret = sp.get('return') ?? '/';
@@ -54,7 +56,7 @@ export default function Login() {
 
       <div className="flex flex-col justify-center px-6 sm:px-12 py-12">
         <h1 className="text-[24px] font-semibold">Sign in</h1>
-        <p className="text-ink-2 mt-1 text-[14px]">BlackHawk staff and client users sign in with their work Microsoft account.</p>
+        <p className="text-ink-2 mt-1 text-[14px]">{cfg?.entra || !cfg ? 'BlackHawk staff and client users sign in with their work Microsoft account.' : 'Sign in with the email and password you set when you accepted your invitation.'}</p>
         {err && <p role="alert" className="mt-4 rounded border border-sev-critical/50 bg-sev-critical/10 px-3 py-2 text-[13.5px]">{err}</p>}
 
         {cfg?.entra && (
@@ -67,11 +69,22 @@ export default function Login() {
         {cfg?.local && (
           <form className="mt-6 flex flex-col gap-3" onSubmit={async (e) => {
             e.preventDefault(); setBusy(true); setErr('');
-            try { await api('/auth/local', { method: 'POST', body: { email, password: pw } }); done(); } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+            try { await api('/auth/local', { method: 'POST', body: { email, password: pw, code } }); done(); } catch (x: any) {
+              if (x.data?.mfa_required) {
+                // first step passed: ask for the authenticator code without calling it an error
+                if (!mfa) { setMfa(true); setErr(''); } else { setErr(x.message); }
+                setCode('');
+              } else setErr(x.message);
+            } finally { setBusy(false); }
           }}>
-            {cfg.entra && <p className="text-[12.5px] text-ink-3">Break-glass account</p>}
+            {cfg.entra && <p className="text-[12.5px] text-ink-3">Or sign in with a Logged password</p>}
             <Field label="Email"><Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></Field>
             <Field label="Password"><Input type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>
+            {mfa && (
+              <Field label="Authenticator code" hint="The 6-digit code from the authenticator app you set up when you accepted your invitation.">
+                <Input autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} className="font-mono tracking-[0.2em]" value={code} onChange={(e) => setCode(e.target.value)} required />
+              </Field>
+            )}
             <Button kind="primary" disabled={busy} className="h-10 justify-center">{busy ? 'Signing in…' : 'Sign in'}</Button>
           </form>
         )}

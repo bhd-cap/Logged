@@ -33,6 +33,7 @@ const (
 	PermIngest       Perm = "ingest:write"
 	PermVulnWrite    Perm = "vulns:write"
 	PermOneVision    Perm = "onevision:read"
+	PermPlatform     Perm = "platform:write" // platform settings (email gateway, threat-intel feeds)
 )
 
 var read = []Perm{PermDashboards, PermEventsRead, PermAlertsRead, PermRulesRead, PermSourcesRead, PermTenantsRead, PermUsersRead, PermAuditRead, PermUsageRead, PermOneVision}
@@ -50,7 +51,7 @@ func set(groups ...[]Perm) map[Perm]bool {
 // RolePerms maps roles to permissions.
 var RolePerms = map[string]map[Perm]bool{
 	meta.RoleMSSPAdmin: set(read, []Perm{PermTriage, PermRulesWrite, PermSourcesWrite, PermTenantsWrite, PermUsersWrite, PermKeysWrite,
-		PermIntelWrite, PermRetention, PermNotifyWrite, PermIngest, PermVulnWrite}),
+		PermIntelWrite, PermRetention, PermNotifyWrite, PermIngest, PermVulnWrite, PermPlatform}),
 	meta.RoleMSSPAnalyst:   set(read, []Perm{PermTriage, PermRulesWrite, PermIntelWrite, PermVulnWrite}),
 	meta.RoleMSSPViewer:    set(read),
 	meta.RoleTenantAdmin:   set([]Perm{PermDashboards, PermEventsRead, PermAlertsRead, PermTriage, PermRulesRead, PermSourcesRead, PermUsersRead, PermUsersWrite, PermKeysWrite, PermAuditRead, PermNotifyWrite, PermOneVision, PermUsageRead}),

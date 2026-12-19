@@ -148,7 +148,7 @@ func TestTenantIsolationAndRBAC(t *testing.T) {
 	if code, _ := tadmin.do("POST", "/api/v1/users", map[string]any{"email": "evil@acme.test", "role": "mssp_admin"}); code != 403 {
 		t.Errorf("tenant admin created provider user: %d", code)
 	}
-	if code, d := tadmin.do("POST", "/api/v1/users", map[string]any{"email": "new@acme.test", "role": "tenant_analyst", "tenant_id": "globex"}); code != 201 || d["tenant_id"] != "acme" {
+	if code, d := tadmin.do("POST", "/api/v1/users", map[string]any{"email": "new@acme.test", "role": "tenant_analyst", "tenant_id": "globex"}); code != 201 || d["user"].(map[string]any)["tenant_id"] != "acme" {
 		t.Errorf("tenant admin user create should be pinned to own tenant: %d %v", code, d)
 	}
 	if code, _ := tadmin.do("POST", "/api/v1/tenants", map[string]any{"name": "x"}); code != 403 {

@@ -210,12 +210,12 @@ export function Modal({ open, onClose, title, children, footer }: {
 }
 
 /** Copy-to-clipboard for tokens and commands. */
-export function Copyable({ value, mono = true }: { value: string; mono?: boolean }) {
+export function Copyable({ value, mono = true, copy, words }: { value: string; mono?: boolean; copy?: string; words?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="flex items-start gap-2 rounded border border-line bg-night px-3 py-2">
-      <code className={cx('flex-1 break-all text-[12.5px] text-ink', mono && 'font-mono')}>{value}</code>
-      <Button kind="quiet" className="h-7 px-2" onClick={() => { navigator.clipboard?.writeText(value); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+      <code className={cx('flex-1 text-[12.5px] text-ink', words ? 'break-normal' : 'break-all', mono && 'font-mono')}>{value}</code>
+      <Button type="button" kind="quiet" className="h-7 px-2" onClick={() => { navigator.clipboard?.writeText(copy ?? value); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
         {copied ? 'Copied' : 'Copy'}
       </Button>
     </div>

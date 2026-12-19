@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, type Me } from './api';
+import { api, PUBLIC_PATHS, type Me } from './api';
 
 interface Session {
   me: Me | null;
@@ -18,7 +18,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (location.pathname === '/login') {
+    if (PUBLIC_PATHS.includes(location.pathname)) {
       setLoading(false);
       return;
     }

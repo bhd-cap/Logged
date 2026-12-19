@@ -62,16 +62,43 @@ type User struct {
 	TenantAccess []string  `json:"tenant_access,omitempty"` // MSSP staff: restrict to these tenants (empty = all)
 	EntraOID     string    `json:"entra_oid,omitempty"`
 	EntraTID     string    `json:"entra_tid,omitempty"`
-	PasswordHash string    `json:"password_hash,omitempty"` // local break-glass accounts only
+	PasswordHash string    `json:"password_hash,omitempty"` // local accounts only
 	TokenVersion int       `json:"token_version"`           // bump to revoke sessions
 	Disabled     bool      `json:"disabled"`
 	LastLogin    time.Time `json:"last_login,omitzero"`
-	Source       string    `json:"source,omitempty"` // local, entra, jit
+	Source       string    `json:"source,omitempty"` // local, entra, jit, invited
 	CreatedAt    time.Time `json:"created_at"`
+
+	// Invitation (cleared once accepted). Only the SHA-256 of the token is kept.
+	InviteHash    string    `json:"invite_hash,omitempty"`
+	InviteExpires time.Time `json:"invite_expires,omitzero"`
+	InvitedBy     string    `json:"invited_by,omitempty"`
+	SignIn        string    `json:"sign_in,omitempty"` // how this user signs in: entra or local
+
+	// Authenticator-app MFA for local accounts (secret encrypted at rest).
+	TOTPSecretEnc  string `json:"totp_secret_enc,omitempty"`
+	TOTPPendingEnc string `json:"totp_pending_enc,omitempty"` // during enrollment
+	TOTPLastStep   int64  `json:"totp_last_step,omitempty"`
 }
 
 // Public returns a copy safe to return from the API.
-func (u User) Public() User { u.PasswordHash = ""; return u }
+func (u User) Public() User {
+	u.PasswordHash, u.InviteHash, u.TOTPSecretEnc, u.TOTPPendingEnc, u.TOTPLastStep = "", "", "", "", 0
+	return u
+}
+
+// UserView is what the API shows about a user's sign-in state.
+type UserView struct {
+	User
+	InvitePending bool `json:"invite_pending"`
+	MFA           bool `json:"mfa"`
+	HasPassword   bool `json:"has_password"`
+}
+
+// View returns the public user plus derived sign-in state.
+func (u User) View() UserView {
+	return UserView{User: u.Public(), InvitePending: u.InviteHash != "", MFA: u.TOTPSecretEnc != "", HasPassword: u.PasswordHash != ""}
+}
 
 // APIKey grants programmatic access (XDR/SOAR/cloud integrations, OneVision).
 type APIKey struct {

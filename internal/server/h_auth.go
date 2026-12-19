@@ -161,6 +161,7 @@ func (s *Server) resolveEntraUser(ctx context.Context, id *auth.Identity) (*meta
 		return nil, errors.New("Your account is disabled.")
 	}
 	u.EntraOID, u.EntraTID = id.OID, id.TID
+	u.InviteHash, u.InviteExpires = "", time.Time{} // an invitation is accepted by signing in
 	if u.Name == "" {
 		u.Name = id.Name
 	}
@@ -201,6 +202,7 @@ func (s *Server) loginLocal(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if err := decode(r, &body); err != nil {
 		writeErr(w, 400, "invalid request")
@@ -211,6 +213,23 @@ func (s *Server) loginLocal(w http.ResponseWriter, r *http.Request) {
 		_ = s.Meta.Audit(r.Context(), meta.AuditEntry{Action: "login_failed", Resource: "session", UserEmail: body.Email, Detail: "local", IP: ip})
 		writeErr(w, 401, "invalid email or password")
 		return
+	}
+	if u.TOTPSecretEnc != "" { // second factor for accounts that enrolled an authenticator app
+		if strings.TrimSpace(body.Code) == "" {
+			writeJSON(w, 401, map[string]any{"error": "enter the 6-digit code from your authenticator app", "mfa_required": true})
+			return
+		}
+		secret, err := s.Meta.Crypter().Decrypt(u.TOTPSecretEnc)
+		ok, step := false, u.TOTPLastStep
+		if err == nil {
+			ok, step = auth.VerifyTOTP(string(secret), body.Code, time.Now(), u.TOTPLastStep)
+		}
+		if !ok {
+			_ = s.Meta.Audit(r.Context(), meta.AuditEntry{Action: "login_failed", Resource: "session", UserEmail: body.Email, Detail: "local mfa", IP: ip})
+			writeJSON(w, 401, map[string]any{"error": "that code didn't match", "mfa_required": true})
+			return
+		}
+		u.TOTPLastStep = step
 	}
 	if err := s.startSession(w, r, u, "local"); err != nil {
 		writeErr(w, 500, "internal error")

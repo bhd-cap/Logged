@@ -279,6 +279,8 @@ type userBody struct {
 	TenantAccess *[]string `json:"tenant_access"`
 	Disabled     *bool     `json:"disabled"`
 	Password     *string   `json:"password"`
+	Invite       *bool     `json:"invite"`  // create: email an invitation (default true)
+	SignIn       *string   `json:"sign_in"` // create: entra or local (default: entra when available)
 }
 
 // canManageRole enforces that tenant admins only manage their own tenant's users and never provider roles.
@@ -298,9 +300,9 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 	if err != nil {
 		return err
 	}
-	out := make([]meta.User, 0, len(us))
+	out := make([]meta.UserView, 0, len(us))
 	for _, u := range us {
-		out = append(out, u.Public())
+		out = append(out, u.View())
 	}
 	writeJSON(w, 200, map[string]any{"users": out})
 	return nil
@@ -312,12 +314,22 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 		return err
 	}
 	u := &meta.User{Source: "invited"}
-	if b.Email == nil || !strings.Contains(*b.Email, "@") {
-		return errf(400, "email is required")
+	if b.Email == nil || !validEmail(strings.TrimSpace(*b.Email)) {
+		return errf(400, "a valid email address is required")
 	}
-	u.Email = *b.Email
+	u.Email = strings.ToLower(strings.TrimSpace(*b.Email))
 	if _, err := s.Meta.UserByEmail(r.Context(), u.Email); err == nil {
 		return errf(409, "a user with this email already exists")
+	}
+	invite := b.Invite == nil || *b.Invite
+	if b.Password != nil && *b.Password != "" {
+		invite = false // an admin-set password (break-glass accounts)
+		if !(rc.P.IsProvider() && rc.P.Role == meta.RoleMSSPAdmin) {
+			return errf(403, "only BlackHawk admins can set a password directly; invite the user instead")
+		}
+		if msg := passwordProblem(*b.Password, u.Email); msg != "" {
+			return errf(400, "%s", msg)
+		}
 	}
 	if err := s.applyUser(r, rc, u, b); err != nil {
 		return err
@@ -326,7 +338,21 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 		return errf(400, "%v", err)
 	}
 	s.audit(r, rc, u.TenantID, "create", "user", u.ID, u.Email+" "+u.Role)
-	writeJSON(w, 201, u.Public())
+	out := map[string]any{"user": u.View()}
+	if invite {
+		signIn := ""
+		if b.SignIn != nil {
+			signIn = *b.SignIn
+		}
+		res, err := s.issueInvite(r.Context(), rc, u, signIn)
+		if err != nil {
+			_ = s.Meta.DeleteUser(r.Context(), meta.AllScope, u.ID) // don't leave a half-created user behind
+			return err
+		}
+		s.audit(r, rc, u.TenantID, "invite", "user", u.ID, u.Email)
+		out["user"], out["invite"] = u.View(), res
+	}
+	writeJSON(w, 201, out)
 	return nil
 }
 
@@ -396,7 +422,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request, rc *reqCtx) 
 	}
 	s.forgetUser(u.ID)
 	s.audit(r, rc, u.TenantID, "update", "user", u.ID, u.Email+" "+u.Role)
-	writeJSON(w, 200, u.Public())
+	writeJSON(w, 200, u.View())
 	return nil
 }
 

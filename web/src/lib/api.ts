@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public data: any = null) {
     super(message);
   }
 }
+
+/** Pages people reach before they have a session. */
+export const PUBLIC_PATHS = ['/login', '/invite'];
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const res = await fetch(path, {
@@ -22,10 +25,10 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     data = { error: text };
   }
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith('/auth/') && location.pathname !== '/login') {
+    if (res.status === 401 && !path.startsWith('/auth/') && !PUBLIC_PATHS.includes(location.pathname)) {
       location.assign('/login?return=' + encodeURIComponent(location.pathname + location.search));
     }
-    throw new ApiError(res.status, data?.error ?? res.statusText);
+    throw new ApiError(res.status, data?.error ?? res.statusText, data);
   }
   return data as T;
 }

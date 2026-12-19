@@ -257,6 +257,21 @@ func (m *Meta) UserByEmail(ctx context.Context, email string) (*User, error) {
 	return &out[0], nil
 }
 
+// UserByInviteHash finds the user holding an invitation (hash of the token).
+func (m *Meta) UserByInviteHash(ctx context.Context, hash string) (*User, error) {
+	if hash == "" {
+		return nil, ErrNotFound
+	}
+	var out []User
+	if err := m.Docs.List(ctx, AllScope, KUsers, ListQuery{Eq: map[string]any{"invite_hash": hash}, Limit: 1}, &out); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return &out[0], nil
+}
+
 // UserByEntraOID finds a user by Entra object id.
 func (m *Meta) UserByEntraOID(ctx context.Context, oid string) (*User, error) {
 	var out []User

@@ -117,9 +117,9 @@ var (
 		t := d.(*Tenant)
 		return map[string]any{"status": t.Status, "name": strings.ToLower(t.Name)}
 	})}
-	KUsers = &Kind{Name: "users", Cols: []Col{{"email", ColText}, {"entra_oid", ColText}, {"role", ColText}}, index: idx(func(d any) map[string]any {
+	KUsers = &Kind{Name: "users", Cols: []Col{{"email", ColText}, {"entra_oid", ColText}, {"role", ColText}, {"invite_hash", ColText}}, index: idx(func(d any) map[string]any {
 		u := d.(*User)
-		return map[string]any{"email": strings.ToLower(u.Email), "entra_oid": u.EntraOID, "role": u.Role}
+		return map[string]any{"email": strings.ToLower(u.Email), "entra_oid": u.EntraOID, "role": u.Role, "invite_hash": u.InviteHash}
 	})}
 	KAPIKeys = &Kind{Name: "api_keys", Cols: []Col{{"prefix", ColText}}, index: idx(func(d any) map[string]any {
 		return map[string]any{"prefix": d.(*APIKey).Prefix}

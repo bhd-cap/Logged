@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bhd-cap/logged/internal/mailer"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -74,6 +75,8 @@ type Server struct {
 	loginLimit *auth.Limiter
 	// CVE matches scanner product versions to CVEs (nil = no lookups).
 	CVE CVELookup
+	// MailHook replaces delivery in tests.
+	MailHook func(mailer.Config, mailer.Message) error
 
 	userCache sync.Map // id -> cachedUser
 	mux       *http.ServeMux
@@ -437,6 +440,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /auth/callback", s.callbackEntra)
 	m.HandleFunc("POST /auth/local", s.loginLocal)
 	m.HandleFunc("POST /auth/demo", s.loginDemo)
+	m.HandleFunc("POST /api/v1/invites/lookup", s.lookupInvite)
+	m.HandleFunc("POST /api/v1/invites/accept", s.acceptInvite)
 	m.HandleFunc("POST /auth/logout", s.logout)
 	s.route("GET /api/v1/me", "", s.me)
 
@@ -519,6 +524,10 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/users", auth.PermUsersWrite, s.createUser)
 	s.route("PATCH /api/v1/users/{id}", auth.PermUsersWrite, s.updateUser)
 	s.route("DELETE /api/v1/users/{id}", auth.PermUsersWrite, s.deleteUser)
+	s.route("POST /api/v1/users/{id}/invite", auth.PermUsersWrite, s.resendInvite)
+	s.route("GET /api/v1/settings/email", auth.PermPlatform, s.getEmailSettings)
+	s.route("PUT /api/v1/settings/email", auth.PermPlatform, s.putEmailSettings)
+	s.route("POST /api/v1/settings/email/test", auth.PermPlatform, s.testEmail)
 	s.route("GET /api/v1/api-keys", auth.PermKeysWrite, s.listKeys)
 	s.route("POST /api/v1/api-keys", auth.PermKeysWrite, s.createKey)
 	s.route("DELETE /api/v1/api-keys/{id}", auth.PermKeysWrite, s.deleteKey)

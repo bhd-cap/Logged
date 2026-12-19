@@ -152,6 +152,21 @@ func Seed(ctx context.Context, m *meta.Meta) error {
 			return err
 		}
 	}
+	// people who sign in other ways, so Settings → Users shows each state
+	for _, u := range []meta.User{
+		{Email: "nurse.manager@riverbend.demo", Name: "Riley Park", Role: meta.RoleTenantViewer, TenantID: "riverbend-health", Source: "invited",
+			SignIn: "local", InvitedBy: "Morgan Lee (Riverbend IT Director)", InviteHash: "demo-pending-invitation", InviteExpires: now.Add(5 * 24 * time.Hour)},
+		{Email: "it@summitlegal.demo", Name: "Sam Ortiz", Role: meta.RoleTenantAdmin, TenantID: "summit-legal", Source: "invited",
+			SignIn: "entra", InvitedBy: "Avery Stone (SOC Lead)", LastLogin: now.Add(-26 * time.Hour)},
+	} {
+		u := u
+		if existing, err := m.UserByEmail(ctx, u.Email); err == nil {
+			u.ID = existing.ID
+		}
+		if err := m.PutUser(ctx, &u); err != nil {
+			return err
+		}
+	}
 	type col struct {
 		tenant, name, site string
 		ago                time.Duration
