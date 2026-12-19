@@ -273,6 +273,21 @@ func (m *Meta) UserByInviteHash(ctx context.Context, hash string) (*User, error)
 }
 
 // UserByEntraOID finds a user by Entra object id.
+// UserByIdpKey finds the user linked to a single sign-on identity.
+func (m *Meta) UserByIdpKey(ctx context.Context, key string) (*User, error) {
+	if key == "" {
+		return nil, ErrNotFound
+	}
+	var out []User
+	if err := m.Docs.List(ctx, AllScope, KUsers, ListQuery{Eq: map[string]any{"idp_key": key}, Limit: 1}, &out); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, ErrNotFound
+	}
+	return &out[0], nil
+}
+
 func (m *Meta) UserByEntraOID(ctx context.Context, oid string) (*User, error) {
 	var out []User
 	if err := m.Docs.List(ctx, AllScope, KUsers, ListQuery{Eq: map[string]any{"entra_oid": oid}, Limit: 1}, &out); err != nil {

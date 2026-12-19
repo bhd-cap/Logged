@@ -75,6 +75,7 @@ type Flow struct {
 	Verifier string `json:"v"`
 	Return   string `json:"r"`
 	Exp      int64  `json:"e"`
+	Conn     string `json:"c,omitempty"` // single sign-on connection (OIDC flows)
 }
 
 // AuthURL builds the authorize redirect and the flow state.

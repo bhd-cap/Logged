@@ -6,7 +6,7 @@ There are two separate jobs an identity system can do in Logged. Keep them apart
 
 | Job | What it means | Where it's set up |
 |---|---|---|
-| **Sign-in** | Who can open the Logged dashboard, and with which role | Entra ID (OIDC), or a local Logged account with an authenticator app |
+| **Sign-in** | Who can open the Logged dashboard, and with which role | Entra ID, Google Workspace, Okta or another OpenID Connect provider, or a local Logged account with an authenticator app |
 | **Log source** | Whose sign-in and admin activity Logged *watches* for attacks | Connectors: Entra ID, Okta, Duo, Google Workspace, Cloudflare Access ([INTEGRATIONS.md](INTEGRATIONS.md#cloud-connectors)) |
 
 A client can use Google Workspace for its own staff while its people sign in to Logged with a local account. Or BlackHawk staff can sign in with Entra while Logged watches a client's Okta.
@@ -28,8 +28,9 @@ A client role is always pinned to that client. A client admin can't create Black
 
 **Settings → Users → Invite user.** Enter the work email, name and role (and the client, for client roles), then choose how they sign in:
 
-- **Best available** (default) uses Microsoft when Entra ID is set up for that organisation: for BlackHawk staff, the platform's Entra app; for a client, its directory ID on the client record. Otherwise it uses a password and an authenticator app.
+- **Best available** (default) picks, in order: the single sign-on connection that owns the email's domain (Google, Okta or other); Microsoft when Entra ID is set up for that organisation (for BlackHawk staff, the platform's Entra app; for a client, its directory ID on the client record); otherwise a password and an authenticator app.
 - **Microsoft work account.** The email links to Logged's Microsoft sign-in. Their organisation's own policies apply, including Conditional Access and MFA.
+- **A single sign-on connection** (listed by name, for example *Acme Okta*). The email links to that provider, and the organisation's own MFA and policies apply.
 - **Password and authenticator app.** The person chooses a password (at least 12 characters, not containing their email name) and enrols Microsoft Authenticator, Google Authenticator, 1Password or any TOTP app by scanning a QR code. Every later sign-in asks for the 6-digit code.
 
 The invitation link works once and expires after 7 days. Only a hash of it is stored. **Resend invitation** issues a new link and the old one stops working. For an active password user the same button reads **Reset sign-in**: they choose a new password and enrol a new authenticator, and their current sessions end when they do.
@@ -91,15 +92,63 @@ Entra ID is the main sign-in for BlackHawk staff and for clients on Microsoft 36
 Duo is usually not a separate sign-in to Logged. It protects the identity provider in front of it:
 
 - **Entra ID with Duo.** Use Duo as an Entra *external authentication method* (or federate through Duo SSO). Entra then sends people through Duo when they sign in to Logged, and Conditional Access can require it for the Logged app.
-- **Duo SSO as the identity provider.** Duo SSO can act as a SAML or OIDC provider. Generic OIDC sign-in is on the roadmap; until then, put Duo in front of Entra.
+- **Duo SSO as the identity provider.** Add it under **Settings → Sign-in** as *Other OpenID Connect* (Duo SSO → Applications → Generic OIDC Relying Party), as described below.
 
 To *watch* Duo, add the **Cisco Duo** connector. It collects authentication logs, including fraud reports ("this wasn't me" on a push, a strong sign of MFA fatigue), and administrator actions such as bypass codes and policy changes. An MSP parent account's Accounts API credentials can read every child account.
 
-### Google Workspace and Okta
+### Google, Okta and other OpenID Connect providers
 
-As log sources, both are built in: the **Google Workspace** connector (Reports API: sign-ins, suspicious logins, 2-Step Verification changes, admin changes, OAuth grants) and the **Okta** connector (System Log). Setup is in [INTEGRATIONS.md](INTEGRATIONS.md#cloud-connectors).
+**Settings → Sign-in** (BlackHawk admins). Each *connection* lets one organisation's people sign in with their own identity provider. A connection belongs to BlackHawk Data or to one client and owns one or more email domains.
 
-As a *sign-in* to Logged, Google and Okta users get a local account with an authenticator for now. Generic OpenID Connect sign-in (Google, Okta, Duo SSO, JumpCloud, Ping) is next on the roadmap. It will use the same per-client mapping as Entra: a client record lists which identity provider and domain its people come from.
+How people reach it:
+
+- **From the sign-in page.** They type their work email and choose **Continue**. Logged looks up the domain and sends them to that organisation's provider. The answer depends only on the domain, so the page doesn't reveal who has an account. Domains without a connection get the password step (when local sign-in is on).
+- **With the "Sign in with Google" button.** It appears once BlackHawk's Google app and at least one Google connection exist. Logged works out the organisation from the Google Workspace domain on the account.
+- **From an invitation.** Invitations for a connection's domains link straight to it.
+
+Rules that always apply:
+
+- The email must be verified by the provider, and its domain must be one of the connection's domains.
+- An existing Logged account is linked on first sign-in only if it belongs to the connection's organisation. An account already linked to another identity can't be taken over.
+- Personal Google accounts (Gmail) are refused; only Google Workspace accounts are accepted.
+- Without an invitation, a new person is let in only when the connection creates accounts on first sign-in (with a role you choose), or when one of their groups maps to a role.
+- When groups map to roles, the highest mapped role is applied at every sign-in, so changes in the identity provider carry over.
+
+#### Google Workspace
+
+1. **Once, for BlackHawk.** In Google Cloud console → APIs & Services → Credentials, create an **OAuth client ID** of type *Web application*. Set the OAuth consent screen's user type to **External**, so other Workspace organisations can use it (it only asks for `openid email profile`). Add the redirect URI shown under **Settings → Sign-in → Google app** (`https://<your server>/auth/sso/callback`). Paste the client ID and secret there.
+2. **Per client.** Add a connection: provider *Google Workspace*, the client, and its Workspace domains. Optionally let first sign-ins create accounts with a role.
+
+Google doesn't send group membership in sign-in tokens, so use invitations, or automatic account creation with a role, and adjust roles in Logged.
+
+#### Okta
+
+1. In the client's Okta admin console: **Applications → Create App Integration → OIDC - OpenID Connect → Web Application**.
+    - Sign-in redirect URI: the one shown in the connection form (`https://<your server>/auth/sso/callback`).
+    - Grant type: Authorization Code.
+    - Assign the people or groups who should have access.
+2. Optional, to map groups to roles: on the app's **Sign On** tab, edit **OpenID Connect ID Token** and set a *Groups claim filter*, for example `groups` *Starts with* `Logged-`. Logged requests the `groups` scope automatically when a mapping exists.
+3. In Logged, add a connection with:
+    - provider *Okta*, the client, and its email domains;
+    - the issuer (`https://acme.okta.com`, or a custom authorization server such as `https://acme.okta.com/oauth2/default`);
+    - the client ID and secret;
+    - any group mappings (for example `Logged-Admins` → Client admin).
+
+#### Other providers (Duo SSO, JumpCloud, Ping, Auth0, Keycloak, OneLogin)
+
+Choose **Other OpenID Connect**. Then enter:
+
+- the issuer, where Logged reads `/.well-known/openid-configuration`;
+- the client ID and secret;
+- optional extra scopes.
+
+Use the same redirect URI. Group mapping works when the provider puts a `groups` claim in the ID token.
+
+Logged checks the issuer when you save. It uses the authorization-code flow with PKCE, a nonce and a signed state cookie, and verifies the ID token's signature, issuer, audience and expiry. Client secrets are encrypted at rest and never returned.
+
+#### As log sources
+
+Separately from sign-in, the **Google Workspace** connector (Reports API: sign-ins, suspicious logins, 2-Step Verification changes, admin changes, OAuth grants) and the **Okta** connector (System Log) collect each client's identity activity for detection. Setup is in [INTEGRATIONS.md](INTEGRATIONS.md#cloud-connectors).
 
 ## API
 
@@ -109,3 +158,7 @@ As a *sign-in* to Logged, Google and Okta users get a local account with an auth
 | `POST /api/v1/users/{id}/invite` | user admins | Resend, or reset a local user's sign-in |
 | `GET/PUT /api/v1/settings/email`, `POST …/email/test` | BlackHawk admins | Email gateway. `PUT {clear: true}` removes it. |
 | `POST /api/v1/invites/lookup`, `POST /api/v1/invites/accept` | public, rate-limited | Used by the `/invite` page. The token travels in the request body, never the URL. |
+| `GET /api/v1/settings/sso`, `PUT …/sso/google`, `POST/PUT/DELETE …/sso/connections/{id}` | BlackHawk admins | Google app and single sign-on connections |
+| `GET /api/v1/sso/connections` | user admins | Connections they can invite people to (their own organisation's) |
+| `POST /auth/discover` | public, rate-limited | `{email}` → `{method: "sso"\|"entra"\|"local"\|"none", url?}`, per domain |
+| `GET /auth/sso/login?conn=<id>\|google&hint=&return=`, `GET /auth/sso/callback` | public | The sign-in redirect and its return |

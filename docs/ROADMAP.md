@@ -15,6 +15,7 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 | Connectors: SentinelOne, CrowdStrike, Huntress, NinjaOne, Harmony Email, Entra/Defender, Okta, Duo, Google Workspace, Cloudflare, Zabbix, generic REST | Done |
 | Entra sign-in for staff and clients, RBAC, API keys, audit log | Done |
 | Email invitations (SMTP or Microsoft 365 Graph), local accounts with authenticator-app MFA ([USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md)) | Done |
+| Sign-in with Google Workspace, Okta and any OpenID Connect provider, per organisation, with email-first discovery and group-to-role mapping | Done |
 | Threat-intel feeds with a top-threats review, apply to all or chosen clients, automatic apply per feed or per threat ([THREAT_INTEL.md](THREAT_INTEL.md)) | Done |
 | OneVision summary API and the SIEM & NDR tab in OneVision | Done |
 | Vulnerability findings: data model, import API, shown alongside hosts and incidents | Done |
@@ -37,7 +38,7 @@ The goal is to consolidate the stack into one platform with the coverage of an "
    Each action needs analyst approval and is written to the audit log.
 3. **Case management and ticketing.** Two-way sync of incidents with the service desk (Vivantio, the same instance OneVision uses), SLA timers per client, and a monthly client report (PDF) from the OneVision summary data.
 4. **More sources and sign-in options.**
-   - Generic OpenID Connect sign-in (Google, Okta, Duo SSO, JumpCloud, Ping), mapped per client like Entra.
+   - SAML 2.0 sign-in, for providers without OpenID Connect.
    - AWS CloudTrail/GuardDuty, Azure Activity, GCP audit (through the generic connector today; first-class parsers next);
    - Cisco Umbrella, Zscaler, Cloudflare Gateway and WAF through the API (Logpush works today);
    - Microsoft 365 unified audit log;

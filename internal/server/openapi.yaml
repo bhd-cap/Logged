@@ -229,6 +229,17 @@ paths:
     put: {summary: "Set the email gateway {provider: smtp|graph, from, from_name, host, port, security, username, password, tenant_id, client_id, client_secret} or {clear: true}", responses: {"200": {description: OK}}}
   /settings/email/test:
     post: {summary: "Send a test email {to}", responses: {"200": {description: "{ok, error?}"}}}
+  /settings/sso:
+    get: {summary: "Google app and single sign-on connections (secrets never returned)", responses: {"200": {description: OK}}}
+  /settings/sso/google:
+    put: {summary: "BlackHawk's Google OAuth app {client_id, client_secret}", responses: {"200": {description: OK}}}
+  /settings/sso/connections:
+    post: {summary: "Add a connection {type: google|okta|oidc, name, tenant_id, domains, issuer, client_id, client_secret, scopes, role_map, allow_jit, default_role}", responses: {"201": {description: Created}}}
+  /settings/sso/connections/{id}:
+    put: {summary: Change a connection (also enabled), responses: {"200": {description: OK}}}
+    delete: {summary: Remove a connection, responses: {"200": {description: OK}}}
+  /sso/connections:
+    get: {summary: "Connections a user admin can invite people to", responses: {"200": {description: OK}}}
   /invites/lookup:
     post: {summary: "Public: look up an invitation {token}; local invitations include the authenticator enrolment secret", security: [], responses: {"200": {description: OK}, "404": {description: Invalid or expired}}}
   /invites/accept:

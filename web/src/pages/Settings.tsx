@@ -72,8 +72,14 @@ const SIGN_IN = [
   { value: 'local', label: 'Password and authenticator app' },
 ];
 
-function signInLabel(u: any) {
+type SSOConn = { id: string; type: string; name: string; tenant_id: string; domains: string[] };
+
+function signInLabel(u: any, conns: SSOConn[] = []) {
   if (u.source === 'demo') return 'Demo sign-in';
+  if (u.sign_in?.startsWith('sso:')) {
+    const c = conns.find((x) => 'sso:' + x.id === u.sign_in);
+    return c ? (c.type === 'google' ? 'Google' : c.type === 'okta' ? 'Okta' : c.name) : 'Single sign-on';
+  }
   if (u.sign_in === 'local' || (!u.sign_in && u.has_password)) return u.mfa ? 'Password + authenticator' : u.has_password ? 'Password only' : 'Password + authenticator';
   return 'Microsoft';
 }
@@ -101,6 +107,8 @@ function InviteLink({ res }: { res: any }) {
 function Users() {
   const { me, isProvider, can } = useSession();
   const { data, reload } = useApi<{ users: any[] }>('/api/v1/users');
+  const { data: sso } = useApi<{ connections: SSOConn[] }>('/api/v1/sso/connections');
+  const conns = sso?.connections ?? [];
   const blank = { email: '', name: '', role: isProvider ? 'mssp_analyst' : 'tenant_viewer', tenant_id: '', sign_in: '' };
   const [inv, setInv] = useState(false);
   const [v, setV] = useState(blank);
@@ -126,12 +134,12 @@ function Users() {
         { key: 'email', label: 'User', render: (u) => <div>{u.name || u.email}<div className="text-[12px] text-ink-3">{u.email}</div></div> },
         { key: 'role', label: 'Role', render: (u) => roleName(u.role) },
         { key: 'tenant_id', label: 'Organization', render: (u) => u.tenant_id ? tenants.find((t) => t.ID === u.tenant_id)?.Name ?? u.tenant_id : 'BlackHawk Data' },
-        { key: 'sign_in', label: 'Signs in with', render: (u) => <span className={cx(signInLabel(u) === 'Password only' && 'text-sev-medium')}>{signInLabel(u)}</span> },
+        { key: 'sign_in', label: 'Signs in with', render: (u) => <span className={cx(signInLabel(u, conns) === 'Password only' && 'text-sev-medium')}>{signInLabel(u, conns)}</span> },
         { key: 'state', label: 'Status', render: userState },
         { key: 'last_login', label: 'Last sign-in', render: (u) => <span className="text-ink-2">{ago(u.last_login)}</span> },
         { key: 'x', label: '', render: (u) => u.id !== me?.principal.id && can('users:write') && (
           <div className="flex justify-end gap-1">
-            {!u.disabled && (u.invite_pending || signInLabel(u) !== 'Microsoft') && (
+            {!u.disabled && (u.invite_pending || signInLabel(u, conns).startsWith('Password')) && (
               <Button kind="quiet" onClick={() => resend(u)}>{u.invite_pending ? 'Resend invitation' : 'Reset sign-in'}</Button>
             )}
             <Button kind="quiet" onClick={async () => { await api(`/api/v1/users/${u.id}`, { method: 'PATCH', body: { disabled: !u.disabled } }); reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</Button>
@@ -145,8 +153,10 @@ function Users() {
         <Field label="Name"><Input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
         <Field label="Role"><Select value={v.role} onChange={(r) => setV({ ...v, role: r })} options={(isProvider ? ROLES : ROLES.slice(3)).map(([k, l]) => ({ value: k, label: l }))} /></Field>
         {isProvider && v.role.startsWith('tenant') && <Field label="Client"><Select value={v.tenant_id} onChange={(x) => setV({ ...v, tenant_id: x })} options={[{ value: '', label: 'Choose a client' }, ...tenants.map((t) => ({ value: t.ID, label: t.Name }))]} /></Field>}
-        <Field label="Signs in with" hint="Best available uses Microsoft when Entra ID is set up for this organization, and a password with an authenticator app otherwise.">
-          <Select value={v.sign_in} onChange={(x) => setV({ ...v, sign_in: x })} options={SIGN_IN} />
+        <Field label="Signs in with" hint="Best available uses the organization's Google, Okta or other single sign-on for the email's domain, then Microsoft when Entra ID is set up, then a password with an authenticator app.">
+          <Select value={v.sign_in} onChange={(x) => setV({ ...v, sign_in: x })} options={[...SIGN_IN,
+            ...conns.filter((c) => c.tenant_id === (isProvider ? (v.role.startsWith('tenant') ? v.tenant_id : '') : c.tenant_id))
+              .map((c) => ({ value: 'sso:' + c.id, label: `${c.name} (${c.domains.join(', ')})` }))]} />
         </Field>
       </Modal>
       <Modal open={!!link} onClose={() => setLink(null)} title="Send the invitation link" footer={<Button kind="primary" onClick={() => setLink(null)}>Done</Button>}>
@@ -221,6 +231,113 @@ function Email() {
         )}
       </div>
     </Panel>
+  );
+}
+
+const SSO_TYPES = [{ value: 'google', label: 'Google Workspace' }, { value: 'okta', label: 'Okta' }, { value: 'oidc', label: 'Other OpenID Connect' }];
+
+function ConnectionEditor({ c, google, redirect, onClose, onDone }: { c: any | null; google: boolean; redirect: string; onClose: () => void; onDone: () => void }) {
+  const { me } = useSession();
+  const tenants = me?.tenants ?? [];
+  const [v, setV] = useState({
+    type: c?.type ?? (google ? 'google' : 'okta'), name: c?.name ?? '', tenant_id: c?.tenant_id ?? '', domains: (c?.domains ?? []).join(', '),
+    issuer: c?.issuer ?? '', client_id: c?.client_id ?? '', client_secret: '', scopes: c?.scopes ?? '',
+    allow_jit: c?.allow_jit ?? false, default_role: c?.default_role ?? '', enabled: c?.enabled ?? true,
+  });
+  const [maps, setMaps] = useState<[string, string][]>(Object.entries(c?.role_map ?? {}));
+  const [busy, setBusy] = useState(false);
+  const roles = (v.tenant_id ? ROLES.slice(3) : ROLES.slice(0, 3)).map(([k, l]) => ({ value: k, label: l }));
+  const set = (k: string, x: any) => setV({ ...v, [k]: x });
+  const save = async () => {
+    setBusy(true);
+    const body = { ...v, domains: v.domains.split(/[,\s]+/).filter(Boolean), role_map: Object.fromEntries(maps.filter(([g]) => g.trim())),
+      default_role: v.allow_jit ? v.default_role || roles[roles.length - 1].value : '' };
+    try {
+      if (c) await api(`/api/v1/settings/sso/connections/${c.id}`, { method: 'PUT', body });
+      else await api('/api/v1/settings/sso/connections', { method: 'POST', body });
+      toast(c ? 'Connection saved' : 'Connection added');
+      onDone();
+      onClose();
+    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} title={c ? `Edit ${c.name}` : 'Add a sign-in connection'} footer={<>
+      {c && <Button kind="danger" onClick={async () => { if (confirm(`Remove ${c.name}? People who used it keep their accounts and can be invited with another sign-in.`)) { await api(`/api/v1/settings/sso/connections/${c.id}`, { method: 'DELETE' }); onDone(); onClose(); } }}>Remove</Button>}
+      <span className="flex-1" />
+      <Button kind="primary" disabled={busy} onClick={save}>{busy ? 'Checking…' : c ? 'Save connection' : 'Add connection'}</Button>
+    </>}>
+      <div><Segmented label="Provider" value={v.type} onChange={(x) => set('type', x)} options={SSO_TYPES} /></div>
+      {v.type === 'google' && !google && <p className="text-[13px] text-sev-medium">Set up BlackHawk's Google app above first.</p>}
+      <div className="grid sm:grid-cols-2 gap-3">
+        <Field label="Name" hint="Shown on the sign-in page and in invitations."><Input value={v.name} placeholder="Acme Okta" onChange={(e) => set('name', e.target.value)} /></Field>
+        <Field label="Organization"><Select value={v.tenant_id} onChange={(x) => setV({ ...v, tenant_id: x, default_role: '' })} options={[{ value: '', label: 'BlackHawk Data (staff)' }, ...tenants.map((t) => ({ value: t.ID, label: t.Name }))]} /></Field>
+      </div>
+      <Field label="Email domains" hint="People with these addresses are sent to this provider from the sign-in page, and only they can use it."><Input value={v.domains} placeholder="acme.com, acme.co.uk" onChange={(e) => set('domains', e.target.value)} /></Field>
+      {v.type !== 'google' && <>
+        <Field label="Issuer URL" hint={v.type === 'okta' ? 'Your Okta address, such as https://acme.okta.com, or a custom authorization server such as https://acme.okta.com/oauth2/default.' : "The provider's OpenID Connect issuer. Logged reads /.well-known/openid-configuration from it."}>
+          <Input value={v.issuer} placeholder={v.type === 'okta' ? 'https://acme.okta.com' : 'https://sso.example.com'} onChange={(e) => set('issuer', e.target.value)} />
+        </Field>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Client ID"><Input className="font-mono" value={v.client_id} onChange={(e) => set('client_id', e.target.value)} /></Field>
+          <Field label="Client secret" hint={c?.secret_set ? 'Saved. Leave blank to keep it.' : undefined}><Input type="password" autoComplete="new-password" value={v.client_secret} onChange={(e) => set('client_secret', e.target.value)} /></Field>
+        </div>
+        <Field label="Sign-in redirect URI" hint="Add this to the app in the provider."><Copyable value={redirect} /></Field>
+      </>}
+      <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={v.allow_jit} onChange={(e) => set('allow_jit', e.target.checked)} /> Create an account the first time someone signs in, without an invitation</label>
+      {v.allow_jit && <Field label="Role for new accounts"><Select value={v.default_role || roles[roles.length - 1].value} onChange={(x) => set('default_role', x)} options={roles} /></Field>}
+      {v.type !== 'google' && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-[13px] text-ink-2 mb-1">Group to role mapping (optional)</legend>
+          <p className="text-[12.5px] text-ink-3">When someone's groups match, they get the highest mapped role at every sign-in, and an account is created if needed. {v.type === 'okta' ? 'In Okta, add a groups claim to the app (Sign On, OpenID Connect ID Token) filtered to these groups.' : 'The provider must send a "groups" claim in the ID token.'}</p>
+          {maps.map(([g, r], i) => (
+            <div key={i} className="flex gap-2">
+              <Input aria-label="Group name" className="flex-1" value={g} placeholder="Logged-Admins" onChange={(e) => setMaps(maps.map((m, j) => (j === i ? [e.target.value, m[1]] : m)))} />
+              <Select label="Role" value={r} onChange={(x) => setMaps(maps.map((m, j) => (j === i ? [m[0], x] : m)))} options={roles} />
+              <Button kind="quiet" onClick={() => setMaps(maps.filter((_, j) => j !== i))}>Remove</Button>
+            </div>
+          ))}
+          <Button className="self-start" onClick={() => setMaps([...maps, ['', roles[roles.length - 1].value]])}>Add mapping</Button>
+        </fieldset>
+      )}
+      {c && <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={v.enabled} onChange={(e) => set('enabled', e.target.checked)} /> On</label>}
+    </Modal>
+  );
+}
+
+function SignIn() {
+  const { tenantName } = useSession();
+  const { data, reload } = useApi<any>('/api/v1/settings/sso');
+  const [g, setG] = useState({ client_id: '', client_secret: '' });
+  const [edit, setEdit] = useState<any>(null);
+  if (!data) return null;
+  const gid = g.client_id || data.google_client_id;
+  return (
+    <div className="flex flex-col gap-4">
+      <Panel title="Google app" aside={data.google_client_id ? <Status s="active" label="Set up" /> : <Status s="pending" label="Not set up" />}>
+        <div className="max-w-[720px] flex flex-col gap-3">
+          <p className="text-[13px] text-ink-2">One Google OAuth client, owned by BlackHawk, signs in people from every Google Workspace organization you add below. In Google Cloud console, create an OAuth client of type <span className="text-ink">Web application</span>, make the consent screen <span className="text-ink">External</span> so other Workspace domains can use it, and add this redirect URI:</p>
+          <Copyable value={data.redirect_uri} />
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Client ID"><Input className="font-mono" value={gid} placeholder="….apps.googleusercontent.com" onChange={(e) => setG({ ...g, client_id: e.target.value })} /></Field>
+            <Field label="Client secret" hint={data.google_secret_set ? 'Saved. Leave blank to keep it.' : undefined}><Input type="password" autoComplete="new-password" value={g.client_secret} onChange={(e) => setG({ ...g, client_secret: e.target.value })} /></Field>
+          </div>
+          <div><Button kind="primary" onClick={async () => {
+            try { await api('/api/v1/settings/sso/google', { method: 'PUT', body: { client_id: gid, client_secret: g.client_secret } }); toast('Google app saved'); setG({ client_id: '', client_secret: '' }); reload(); } catch (e: any) { toast(e.message, 'err'); }
+          }}>Save Google app</Button></div>
+        </div>
+      </Panel>
+      <Panel title="Single sign-on" aside={<Button kind="primary" onClick={() => setEdit('new')}>Add connection</Button>}>
+        <p className="text-[13px] text-ink-2 mb-3 max-w-[96ch]">Each connection lets one organization's people sign in with their own identity provider. They type their work email on the sign-in page and are sent to it; invitations for those domains use it too. Microsoft Entra ID is set up separately (Clients, Entra directory IDs).</p>
+        <Table rows={data.connections} onRow={(c) => setEdit(c)} empty={<Empty title="No connections yet">Add Google Workspace for a client on Google, or Okta for a client on Okta.</Empty>} cols={[
+          { key: 'name', label: 'Connection', render: (c) => <div>{c.name}<div className="text-[12px] text-ink-3">{SSO_TYPES.find((t) => t.value === c.type)?.label}</div></div> },
+          { key: 'tenant_id', label: 'Organization', render: (c) => (c.tenant_id ? tenantName(c.tenant_id) : 'BlackHawk Data') },
+          { key: 'domains', label: 'Domains', render: (c) => c.domains.join(', ') },
+          { key: 'jit', label: 'New people', render: (c) => <span className="text-ink-2">{c.allow_jit ? `Created as ${roleName(c.default_role)}` : Object.keys(c.role_map ?? {}).length ? 'By group' : 'Invitation only'}</span> },
+          { key: 'enabled', label: 'Status', render: (c) => <Status s={c.enabled ? 'active' : 'disabled'} label={c.enabled ? 'On' : 'Off'} /> },
+        ]} />
+      </Panel>
+      {edit && <ConnectionEditor c={edit === 'new' ? null : edit} google={!!data.google_client_id} redirect={data.redirect_uri} onClose={() => setEdit(null)} onDone={reload} />}
+    </div>
   );
 }
 
@@ -324,7 +441,7 @@ function Usage() {
 export default function Settings() {
   const { isProvider, can } = useSession();
   const tabs: [string, string, boolean][] = [
-    ['clients', 'Clients', isProvider && can('tenants:write')], ['users', 'Users', can('users:read')], ['email', 'Email', can('platform:write')], ['keys', 'API keys', can('apikeys:write')],
+    ['clients', 'Clients', isProvider && can('tenants:write')], ['users', 'Users', can('users:read')], ['sign-in', 'Sign-in', can('platform:write')], ['email', 'Email', can('platform:write')], ['keys', 'API keys', can('apikeys:write')],
     ['notifications', 'Notifications', can('notifications:write')], ['intel', 'Threat intel', can('rules:read')], ['audit', 'Audit log', can('audit:read')],
     ['usage', 'Usage', can('usage:read')],
   ];
@@ -341,6 +458,7 @@ export default function Settings() {
         <Route index element={<Navigate to={visible[0]?.[0] ?? 'users'} replace />} />
         <Route path="clients" element={<Clients />} />
         <Route path="users" element={<Users />} />
+        <Route path="sign-in" element={<SignIn />} />
         <Route path="email" element={<Email />} />
         <Route path="keys" element={<Keys />} />
         <Route path="notifications" element={<Channels />} />

@@ -51,6 +51,11 @@ func conformance(t *testing.T, m *Meta) {
 	if _, err := m.UserByInviteHash(ctx, "nope"); err == nil {
 		t.Fatal("unknown invite hash found a user")
 	}
+	cu.IdpKey = "okta-acme|00u1"
+	_ = m.PutUser(ctx, cu)
+	if got, err := m.UserByIdpKey(ctx, "okta-acme|00u1"); err != nil || got.ID != cu.ID {
+		t.Fatalf("user by idp key %v %v", got, err)
+	}
 	if users, _ := m.ListUsers(ctx, TenantScope("acme")); len(users) != 1 {
 		t.Fatalf("acme users %v", users)
 	}

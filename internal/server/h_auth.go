@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,8 +17,11 @@ import (
 )
 
 func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
+	st := s.loadSSO(r.Context())
 	writeJSON(w, 200, map[string]any{
 		"entra":   s.Entra != nil && s.Entra.Cfg.Enabled(),
+		"google":  st.googleReady(),
+		"sso":     slices.ContainsFunc(st.Connections, func(c ssoConnection) bool { return c.Enabled }),
 		"local":   s.Cfg.LocalLogin,
 		"demo":    s.Cfg.Demo,
 		"version": s.Version,

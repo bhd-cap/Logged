@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -198,19 +199,28 @@ type inviteResult struct {
 // link stops working. A local account's password and MFA are replaced when
 // the new invitation is accepted.
 func (s *Server) issueInvite(ctx context.Context, rc *reqCtx, u *meta.User, signIn string) (*inviteResult, error) {
-	switch signIn {
-	case "":
+	var sso *ssoConnection
+	switch {
+	case signIn == "":
 		signIn = "local"
-		if s.entraFor(ctx, u) {
+		if c, _ := s.ssoForUser(ctx, u, ""); c != nil { // the domain's own identity provider first
+			sso, signIn = c, "sso:"+c.ID
+		} else if s.entraFor(ctx, u) {
 			signIn = "entra"
 		}
-	case "entra":
+	case strings.HasPrefix(signIn, "sso:"):
+		c, err := s.ssoForUser(ctx, u, signIn)
+		if err != nil {
+			return nil, err
+		}
+		sso = c
+	case signIn == "entra":
 		if !s.entraFor(ctx, u) {
 			return nil, errf(400, "Microsoft sign-in isn't available for this user: set up Entra ID, and for client users add the client's directory id")
 		}
-	case "local":
+	case signIn == "local":
 	default:
-		return nil, errf(400, "sign_in must be entra or local")
+		return nil, errf(400, "sign_in must be entra, local or sso:<connection>")
 	}
 	if signIn == "local" && !s.Cfg.LocalLogin {
 		return nil, errf(400, "local sign-in is turned off (LOGGED_LOCAL_LOGIN); invite with Microsoft sign-in instead")
@@ -230,7 +240,11 @@ func (s *Server) issueInvite(ctx context.Context, rc *reqCtx, u *meta.User, sign
 			org = t.Name
 		}
 	}
-	err := s.sendMail(ctx, inviteMessage(u, org, link))
+	ssoName := ""
+	if sso != nil {
+		ssoName = ssoLabel(sso)
+	}
+	err := s.sendMail(ctx, inviteMessage(u, org, link, ssoName))
 	switch {
 	case err == nil:
 		res.Sent = true
@@ -244,10 +258,24 @@ func (s *Server) issueInvite(ctx context.Context, rc *reqCtx, u *meta.User, sign
 	return res, nil
 }
 
-func inviteMessage(u *meta.User, org, link string) mailer.Message {
+// ssoLabel is how people know the provider: "Google", "Okta", or the connection's name.
+func ssoLabel(c *ssoConnection) string {
+	switch c.Type {
+	case "google":
+		return "Google"
+	case "okta":
+		return "Okta"
+	}
+	return c.Name
+}
+
+func inviteMessage(u *meta.User, org, link, ssoName string) mailer.Message {
 	how := "You'll choose a password and set up an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password or similar)."
-	if u.SignIn == "entra" {
+	switch {
+	case u.SignIn == "entra":
 		how = "You'll sign in with your Microsoft work account, " + u.Email + "."
+	case ssoName != "":
+		how = "You'll sign in with your " + ssoName + " account, " + u.Email + "."
 	}
 	who := firstNonEmpty(u.InvitedBy, "BlackHawk Data")
 	exp := u.InviteExpires.Format("January 2, 2006")
@@ -334,6 +362,15 @@ func (s *Server) lookupInvite(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := map[string]any{"email": u.Email, "name": u.Name, "organization": org, "sign_in": u.SignIn, "expires": u.InviteExpires, "invited_by": u.InvitedBy}
+	if strings.HasPrefix(u.SignIn, "sso:") {
+		if c, err := s.ssoForUser(r.Context(), u, u.SignIn); err == nil {
+			out["sso_name"] = ssoLabel(c)
+			out["sso_url"] = "/auth/sso/login?" + url.Values{"conn": {c.ID}, "hint": {u.Email}, "return": {"/"}}.Encode()
+		} else {
+			writeErr(w, 404, "This invitation's sign-in option was turned off. Ask your administrator for a new invitation.")
+			return
+		}
+	}
 	if u.SignIn == "local" {
 		// one enrollment secret per invitation; reloading the page keeps it
 		secret := ""
@@ -375,7 +412,7 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if u.SignIn != "local" {
-		writeErr(w, 400, "this invitation is for Microsoft sign-in")
+		writeErr(w, 400, "this invitation is for single sign-on; use the sign-in button instead")
 		return
 	}
 	if !s.Cfg.LocalLogin {

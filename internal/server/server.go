@@ -81,6 +81,13 @@ type Server struct {
 	// FeedFetch replaces threat-intel downloads (demo and tests).
 	FeedFetch func(ctx context.Context, f intelfeed.Feed, key string) ([]intelfeed.Item, error)
 
+	// GoogleIssuer overrides Google's OIDC issuer (tests).
+	GoogleIssuer string
+
+	ssoMu         sync.Mutex
+	ssoClients    sync.Map // issuer|client|secret|scopes -> *auth.OIDC
+	discoverLimit *auth.Limiter
+
 	feedMu    sync.Mutex
 	feedStage map[string]*stagedFeed // feed id -> latest pull, cached from settings
 	feedPulls sync.Map               // feed id -> struct{} while a pull runs
@@ -110,7 +117,8 @@ func New(cfg Config, m *meta.Meta, st store.EventStore, pipe *ingest.Pipeline, e
 		cfg.MaxBodyBytes = 64 << 20
 	}
 	s := &Server{Cfg: cfg, Meta: m, Store: st, Pipe: pipe, Engine: eng, Corr: corr, Notify: nd, Conns: conns, Sessions: sess,
-		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), mux: http.NewServeMux()}
+		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), discoverLimit: auth.NewLimiter(30, time.Minute),
+		mux: http.NewServeMux()}
 	s.routes()
 	return s
 }
@@ -447,6 +455,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /auth/callback", s.callbackEntra)
 	m.HandleFunc("POST /auth/local", s.loginLocal)
 	m.HandleFunc("POST /auth/demo", s.loginDemo)
+	m.HandleFunc("GET /auth/sso/login", s.loginSSO)
+	m.HandleFunc("GET /auth/sso/callback", s.callbackSSO)
+	m.HandleFunc("POST /auth/discover", s.discoverSignIn)
 	m.HandleFunc("POST /api/v1/invites/lookup", s.lookupInvite)
 	m.HandleFunc("POST /api/v1/invites/accept", s.acceptInvite)
 	m.HandleFunc("POST /auth/logout", s.logout)
@@ -542,6 +553,12 @@ func (s *Server) routes() {
 	s.route("PATCH /api/v1/users/{id}", auth.PermUsersWrite, s.updateUser)
 	s.route("DELETE /api/v1/users/{id}", auth.PermUsersWrite, s.deleteUser)
 	s.route("POST /api/v1/users/{id}/invite", auth.PermUsersWrite, s.resendInvite)
+	s.route("GET /api/v1/settings/sso", auth.PermPlatform, s.getSSOSettings)
+	s.route("PUT /api/v1/settings/sso/google", auth.PermPlatform, s.putGoogleApp)
+	s.route("POST /api/v1/settings/sso/connections", auth.PermPlatform, s.createSSOConnection)
+	s.route("PUT /api/v1/settings/sso/connections/{id}", auth.PermPlatform, s.updateSSOConnection)
+	s.route("DELETE /api/v1/settings/sso/connections/{id}", auth.PermPlatform, s.deleteSSOConnection)
+	s.route("GET /api/v1/sso/connections", auth.PermUsersRead, s.listSSOConnections)
 	s.route("GET /api/v1/settings/email", auth.PermPlatform, s.getEmailSettings)
 	s.route("PUT /api/v1/settings/email", auth.PermPlatform, s.putEmailSettings)
 	s.route("POST /api/v1/settings/email/test", auth.PermPlatform, s.testEmail)

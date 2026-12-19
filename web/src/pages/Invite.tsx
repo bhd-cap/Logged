@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { Button, Input, Field, Copyable } from '../components/ui';
 
 interface InviteInfo {
-  email: string; name: string; organization: string; sign_in: 'entra' | 'local'; expires: string; invited_by: string;
+  email: string; name: string; organization: string; sign_in: string; expires: string; invited_by: string; sso_name?: string; sso_url?: string;
   totp_secret?: string; totp_uri?: string;
 }
 
@@ -82,12 +82,12 @@ export default function Invite() {
               {' '}This link expires {new Date(info.expires).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.
             </p>
 
-            {info.sign_in === 'entra' ? (
+            {info.sign_in !== 'local' ? (
               <div className="mt-8">
-                <p className="text-[14.5px]">You'll use your Microsoft work account. There's no separate password to set.</p>
-                <a href={`/auth/login?return=%2F&hint=${encodeURIComponent(info.email)}`}
+                <p className="text-[14.5px]">You'll use your {info.sso_name ?? 'Microsoft'} work account. There's no separate password to set.</p>
+                <a href={info.sso_url ?? `/auth/login?return=%2F&hint=${encodeURIComponent(info.email)}`}
                   className="mt-5 inline-flex w-full items-center justify-center gap-2.5 h-11 rounded bg-ink text-night font-semibold text-[14.5px] hover:bg-white">
-                  Continue with Microsoft
+                  Continue with {info.sso_name ?? 'Microsoft'}
                 </a>
                 <p className="mt-3 text-[12.5px] text-ink-3">Your organization's sign-in rules, including multi-factor prompts, apply as usual.</p>
               </div>

@@ -73,7 +73,10 @@ type User struct {
 	InviteHash    string    `json:"invite_hash,omitempty"`
 	InviteExpires time.Time `json:"invite_expires,omitzero"`
 	InvitedBy     string    `json:"invited_by,omitempty"`
-	SignIn        string    `json:"sign_in,omitempty"` // how this user signs in: entra or local
+	SignIn        string    `json:"sign_in,omitempty"` // how this user signs in: entra, local or sso:<connection>
+
+	// Single sign-on link: "<connection id>|<subject>" from the identity provider.
+	IdpKey string `json:"idp_key,omitempty"`
 
 	// Authenticator-app MFA for local accounts (secret encrypted at rest).
 	TOTPSecretEnc  string `json:"totp_secret_enc,omitempty"`
