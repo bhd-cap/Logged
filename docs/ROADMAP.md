@@ -16,6 +16,7 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 | Entra sign-in for staff and clients, RBAC, API keys, audit log | Done |
 | Email invitations (SMTP or Microsoft 365 Graph), local accounts with authenticator-app MFA ([USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md)) | Done |
 | Sign-in with Google Workspace, Okta and any OpenID Connect provider, per organisation, with email-first discovery and group-to-role mapping | Done |
+| AI assistant (Claude, OpenRouter or local models): incident summaries and plain-English search ([AI.md](AI.md)) | Done |
 | Threat-intel feeds with a top-threats review, apply to all or chosen clients, automatic apply per feed or per threat ([THREAT_INTEL.md](THREAT_INTEL.md)) | Done |
 | OneVision summary API and the SIEM & NDR tab in OneVision | Done |
 | Vulnerability findings: data model, import API, shown alongside hosts and incidents | Done |
@@ -43,12 +44,13 @@ The goal is to consolidate the stack into one platform with the coverage of an "
    - Cisco Umbrella, Zscaler, Cloudflare Gateway and WAF through the API (Logpush works today);
    - Microsoft 365 unified audit log;
    - MISP and STIX/TAXII threat-intel feeds, and sharing BlackHawk's own indicators across clients.
-5. **UEBA baselines.** Per-user and per-host behaviour baselines (sign-in times, countries, peer group, data volume) with anomaly scoring, extending the exfiltration baseline that already exists to identity and endpoint activity.
-6. **Detection content.**
+5. **More from the assistant.** Draft client-facing incident reports for OneVision, explain a detection rule or suggest tuning from its false positives, and triage new alerts into a suggested disposition for an analyst to confirm. Each one stays read-only until a person approves.
+6. **UEBA baselines.** Per-user and per-host behaviour baselines (sign-in times, countries, peer group, data volume) with anomaly scoring, extending the exfiltration baseline that already exists to identity and endpoint activity.
+7. **Detection content.**
    - Import community Sigma rules with a field-mapping profile and backtesting before enabling them.
    - Coverage reports per client against ATT&CK.
    - Tuning suggestions from alert dispositions (false-positive rate per rule per client).
-7. **Scale-out.** Replicated ClickHouse (Keeper) with sharding by client, tenant-sticky ingest routing for multiple server replicas, and a Helm chart.
+8. **Scale-out.** Replicated ClickHouse (Keeper) with sharding by client, tenant-sticky ingest routing for multiple server replicas, and a Helm chart.
 
 ## Principles that stay fixed
 

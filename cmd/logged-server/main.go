@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bhd-cap/logged/internal/ai"
 	"github.com/bhd-cap/logged/internal/auth"
 	"github.com/bhd-cap/logged/internal/connectors"
 	"github.com/bhd-cap/logged/internal/correlate"
@@ -239,6 +240,13 @@ func run(demoMode bool, listen string) error {
 	}
 	if demoMode {
 		srv.FeedFetch = demo.FeedItems // no downloads in the demo
+		srv.DemoAI = true
+		srv.AIHook = func(c ai.Config) (ai.Provider, error) { // the demo assistant until a real model is set up
+			if c.Provider == "demo" {
+				return demo.Assistant{}, nil
+			}
+			return ai.New(c)
+		}
 		feedKeys = map[string]string{"abusech": "demo"}
 		feedSubs = map[string]string{"threatfox": "review", "urlhaus": "review", "malwarebazaar": "review", "feodo": "auto",
 			"spamhaus-drop": "auto", "tor-exits": "review", "openphish": "review"}

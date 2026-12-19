@@ -229,6 +229,19 @@ paths:
     put: {summary: "Set the email gateway {provider: smtp|graph, from, from_name, host, port, security, username, password, tenant_id, client_id, client_secret} or {clear: true}", responses: {"200": {description: OK}}}
   /settings/email/test:
     post: {summary: "Send a test email {to}", responses: {"200": {description: "{ok, error?}"}}}
+  /settings/ai:
+    get: {summary: "AI assistant setup (API key never returned)", responses: {"200": {description: OK}}}
+    put: {summary: "Set the assistant {enabled, provider: anthropic|openrouter|local, model, base_url, api_key, effort, include_events, client_access, excluded_tenants}", responses: {"200": {description: OK}}}
+  /settings/ai/test:
+    post: {summary: "Send a tiny request through the saved setup", responses: {"200": {description: "{ok, model, ms, error?}"}}}
+  /settings/ai/models:
+    post: {summary: "List the provider's models {provider, base_url, api_key?}", responses: {"200": {description: OK}}}
+  /ai/status:
+    get: {summary: "Whether the assistant is available to the caller", responses: {"200": {description: OK}}}
+  /tenants/{tenant}/incidents/{id}/ai-summary:
+    post: {summary: "Assistant summary of an incident", parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: "{summary, provider, model, input_tokens, output_tokens, events_sent}"}, "422": {description: Declined by the model}}}
+  /tenants/{tenant}/ai/query:
+    post: {summary: "Write a query from a plain-English question {question}", parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: "{query, explanation}"}, "422": {description: No valid query}}}
   /settings/sso:
     get: {summary: "Google app and single sign-on connections (secrets never returned)", responses: {"200": {description: OK}}}
   /settings/sso/google:

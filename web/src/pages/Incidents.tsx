@@ -7,6 +7,7 @@ import { ago, stamp, sourceLabel, titleCase, duration, validTime, SEV_NAME } fro
 import { PageHead, useTenant } from '../components/Shell';
 import { Panel, Sev, SevStripe, Status, Loading, ErrorNote, Button, Segmented, Select, Textarea, Empty, toast, Table, cx, Mono } from '../components/ui';
 import { EventRow } from './Search';
+import { IncidentAssistant, useAssistant } from '../components/assistant';
 
 const STATUSES = ['open', 'investigating', 'contained', 'resolved', 'false_positive'];
 
@@ -105,6 +106,7 @@ export function IncidentDetail() {
   const [comment, setComment] = useState('');
   const [tab, setTab] = useState<'story' | 'evidence' | 'activity'>('story');
   const inc = data?.incident;
+  const assistant = useAssistant(inc?.tenant_id);
   if (error) return <ErrorNote error={error} />;
   if (!inc) return <p className="text-ink-2">Loading…</p>;
   const triage = can('alerts:write');
@@ -234,6 +236,7 @@ export function IncidentDetail() {
         </div>
 
         <div className="flex flex-col gap-4 min-w-0">
+          {assistant && triage && <IncidentAssistant key={inc.id} tenant={inc.tenant_id} id={inc.id} canNote={triage} onNoted={reload} />}
           {!!inc.host_risk?.length && <HostRiskPanel hr={inc.host_risk} tenant={inc.tenant_id} />}
           <Panel title="Involved entities"><EntityChips entities={inc.entities} tenant={inc.tenant_id} /></Panel>
           <Panel title="Seen by">

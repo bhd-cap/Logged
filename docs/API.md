@@ -77,6 +77,7 @@ The same language is used in the dashboard search bar, saved searches and schedu
 | Collectors | `GET /collectors`, `GET/POST /tenants/{c}/collectors`, `PATCH/DELETE …/collectors/{id}`, `POST …/collectors/{id}/rotate` |
 | Connectors | `GET /connector-types`, `GET/POST /connectors`, `PATCH/DELETE /connectors/{id}`, `POST /connectors/{id}/run` |
 | Ingest | `POST /tenants/{c}/ingest/events?format=json\|raw\|event`, `POST /tenants/{c}/ingest/webhook/{source}` |
+| AI assistant | `POST /tenants/{c}/incidents/{id}/ai-summary`, `POST /tenants/{c}/ai/query`, settings ([AI.md](AI.md#for-developers)) |
 | Threat intel | `GET/POST /intel`, `DELETE /intel/{id}`, feeds, top threats and apply/withdraw ([THREAT_INTEL.md](THREAT_INTEL.md#api)) |
 | Vulnerabilities | `GET/POST /tenants/{c}/vulnerabilities`, `PATCH /tenants/{c}/vulnerabilities/{id}` |
 | Scanning | `GET /tenants/{c}/scans`, `GET /tenants/{c}/assets`, `POST /tenants/{c}/collectors/{id}/scan`, settings via `PATCH /tenants/{c}/collectors/{id}` `{"scan": …}` ([SCANNING.md](SCANNING.md)) |

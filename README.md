@@ -10,7 +10,7 @@ It has three parts:
 | **Server** (`logged-server`) | In the cloud, one per MSSP | Parses and normalises events from 20+ formats. Pulls from vendor APIs (SentinelOne, CrowdStrike, Huntress, NinjaOne, Check Point Harmony, Entra ID / Defender, Okta, Duo, Google Workspace, Cloudflare, Zabbix) and public threat-intel feeds. Runs detection rules and network analytics, correlates alerts into incidents, and stores everything per client with its own retention. |
 | **Dashboard** | Built into the server | Fleet watch board across clients, incidents, alerts, log search, network (NDR), identity, vulnerabilities, detection rules, data sources and settings. Staff and client users sign in with Entra ID, Google Workspace, Okta or another OpenID Connect provider, or with an invited Logged account and an authenticator app. |
 
-It also exposes a REST API for XDR, SOAR and cloud platforms, and a summary API for the **BlackHawk OneVision** client portal.
+It also exposes a REST API for XDR, SOAR and cloud platforms, and a summary API for the **BlackHawk OneVision** client portal. An optional AI assistant (Claude, OpenRouter or a local model) writes incident summaries and turns plain-English questions into searches.
 
 ```
  client site                                      cloud (per MSSP)
@@ -57,6 +57,7 @@ Open http://localhost:8080 and pick a demo user. "Avery Stone" is the SOC lead a
 | [Users and sign-in](docs/USERS_AND_SIGNIN.md) | Invitations, email gateway (SMTP or Microsoft 365), local accounts with MFA, Google / Okta / OIDC sign-in, Duo |
 | [Integrations](docs/INTEGRATIONS.md) | Per-device and per-vendor setup, OneVision, XDR/SOAR |
 | [Detections](docs/DETECTIONS.md) | Rule format, analytics, writing and testing rules |
+| [AI assistant](docs/AI.md) | Claude, OpenRouter or a local model for incident summaries and plain-English search |
 | [Threat intel](docs/THREAT_INTEL.md) | Feed catalog, top threats, applying to all or chosen clients, automatic apply |
 | [Scanning](docs/SCANNING.md) | Network vulnerability scanning: what it checks, safety limits, CVE matching, finding lifecycle |
 | [API](docs/API.md) | Authentication, query language, endpoints (OpenAPI at `/api/v1/openapi.yaml`) |

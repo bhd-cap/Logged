@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/bhd-cap/logged/internal/ai"
 	"github.com/bhd-cap/logged/internal/intelfeed"
 	"github.com/bhd-cap/logged/internal/mailer"
 	"io"
@@ -81,6 +82,13 @@ type Server struct {
 	// FeedFetch replaces threat-intel downloads (demo and tests).
 	FeedFetch func(ctx context.Context, f intelfeed.Feed, key string) ([]intelfeed.Item, error)
 
+	// AIHook replaces the AI provider (demo and tests).
+	AIHook func(ai.Config) (ai.Provider, error)
+	// DemoAI offers the demo assistant (provider "demo") until a real one is set up.
+	DemoAI    bool
+	aiClients sync.Map // config -> ai.Provider
+	aiLimit   *auth.Limiter
+
 	// GoogleIssuer overrides Google's OIDC issuer (tests).
 	GoogleIssuer string
 
@@ -117,7 +125,7 @@ func New(cfg Config, m *meta.Meta, st store.EventStore, pipe *ingest.Pipeline, e
 		cfg.MaxBodyBytes = 64 << 20
 	}
 	s := &Server{Cfg: cfg, Meta: m, Store: st, Pipe: pipe, Engine: eng, Corr: corr, Notify: nd, Conns: conns, Sessions: sess,
-		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), discoverLimit: auth.NewLimiter(30, time.Minute),
+		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), discoverLimit: auth.NewLimiter(30, time.Minute), aiLimit: auth.NewLimiter(20, time.Minute),
 		mux: http.NewServeMux()}
 	s.routes()
 	return s
@@ -553,6 +561,13 @@ func (s *Server) routes() {
 	s.route("PATCH /api/v1/users/{id}", auth.PermUsersWrite, s.updateUser)
 	s.route("DELETE /api/v1/users/{id}", auth.PermUsersWrite, s.deleteUser)
 	s.route("POST /api/v1/users/{id}/invite", auth.PermUsersWrite, s.resendInvite)
+	s.route("GET /api/v1/settings/ai", auth.PermPlatform, s.getAISettings)
+	s.route("PUT /api/v1/settings/ai", auth.PermPlatform, s.putAISettings)
+	s.route("POST /api/v1/settings/ai/test", auth.PermPlatform, s.testAI)
+	s.route("POST /api/v1/settings/ai/models", auth.PermPlatform, s.listAIModels)
+	s.route("GET /api/v1/ai/status", "", s.aiStatus)
+	s.route("POST /api/v1/tenants/{tenant}/incidents/{id}/ai-summary", auth.PermTriage, s.incidentAISummary)
+	s.route("POST /api/v1/tenants/{tenant}/ai/query", auth.PermEventsRead, s.aiQuery)
 	s.route("GET /api/v1/settings/sso", auth.PermPlatform, s.getSSOSettings)
 	s.route("PUT /api/v1/settings/sso/google", auth.PermPlatform, s.putGoogleApp)
 	s.route("POST /api/v1/settings/sso/connections", auth.PermPlatform, s.createSSOConnection)

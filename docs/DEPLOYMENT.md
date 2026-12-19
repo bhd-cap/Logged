@@ -54,6 +54,7 @@ docker compose logs -f server
 | `LOGGED_ENTRA_*`, `LOGGED_GRAPH_*` | | See [ENTRA_SETUP.md](ENTRA_SETUP.md) |
 | `LOGGED_LOCAL_LOGIN` | on if Entra is not set | Email, password and authenticator-code sign-in, for invited users without Microsoft accounts and break-glass admins ([USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md)) |
 | `LOGGED_SMTP_HOST` / `_PORT` / `_SECURITY` / `_USERNAME` / `_PASSWORD` / `_FROM` / `_FROM_NAME` | | Email for invitations when it isn't set in Settings → Email |
+| `LOGGED_AI_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_EFFORT` | | AI assistant when it isn't set in Settings → AI ([AI.md](AI.md)) |
 | `LOGGED_INTEL_FEEDS`, `LOGGED_ABUSECH_KEY`, `LOGGED_OTX_KEY` | | Threat-intel feeds to turn on at first start ([THREAT_INTEL.md](THREAT_INTEL.md#headless-setup)) |
 | `LOGGED_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | | Creates the first provider admin if no users exist |
 | `LOGGED_TRUST_PROXY` | false | Trust `X-Forwarded-For` (set this behind Caddy or a load balancer) |

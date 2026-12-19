@@ -6,6 +6,7 @@ import { useRange, useSession } from '../lib/session';
 import { compact, stamp, sourceLabel, bytes, full } from '../lib/format';
 import { PageHead, useTenant } from '../components/Shell';
 import { Panel, Sev, Button, Mono, Empty, Table, toast } from '../components/ui';
+import { AskBox, useAssistant } from '../components/assistant';
 import { StackedColumns, categoryColor, foldCategories, RankBars, Lines, entityPalette, foldTop } from '../components/charts';
 
 const EXAMPLES = [
@@ -104,6 +105,7 @@ export default function Search() {
   const { tenantName } = useSession();
   const [sp, setSp] = useSearchParams();
   const [q, setQ] = useState(sp.get('q') ?? '');
+  const assistant = useAssistant(tenant === 'all' ? undefined : tenant);
   const [res, setRes] = useState<Result | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -170,6 +172,7 @@ export default function Search() {
           {(saved?.saved_searches ?? []).map((s) => <button type="button" key={s.id} onClick={() => { setQ(s.query); run(s.query); }} className="text-sky hover:underline"><Bookmark size={11} className="inline -mt-0.5" /> {s.name}</button>)}
         </div>
         {err && <p role="alert" className="mt-2 text-[13px] text-sev-critical font-mono">{err}</p>}
+        {assistant && <AskBox tenant={tenant} onQuery={setQ} />}
       </form>
 
       <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-4">

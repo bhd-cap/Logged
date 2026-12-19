@@ -5,6 +5,7 @@ import { useSession } from '../lib/session';
 import { ago, bytes, compact, stamp, titleCase } from '../lib/format';
 import { PageHead } from '../components/Shell';
 import { Intel } from './Intel';
+import { resetAssistant } from '../components/assistant';
 import { Panel, Button, Input, Field, Modal, Table, Status, Select, Copyable, toast, Textarea, ErrorNote, Mono, cx, Empty, Segmented } from '../components/ui';
 
 const ROLES = [
@@ -341,6 +342,87 @@ function SignIn() {
   );
 }
 
+const AI_PROVIDERS = [{ value: 'anthropic', label: 'Claude (Anthropic)' }, { value: 'openrouter', label: 'OpenRouter' }, { value: 'local', label: 'Local model' }];
+const EFFORTS = [['', 'Model default'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']].map(([value, label]) => ({ value, label }));
+
+function AISettings() {
+  const { me } = useSession();
+  const { data, reload } = useApi<any>('/api/v1/settings/ai');
+  const [v, setV] = useState<any>(null);
+  const [key, setKey] = useState('');
+  const [models, setModels] = useState<{ id: string; name?: string }[] | null>(null);
+  const [busy, setBusy] = useState('');
+  if (!data) return null;
+  const c = v ?? { enabled: true, provider: 'anthropic', include_events: true, client_access: false, excluded_tenants: [], ...(data.source === 'demo' ? {} : data.config ?? {}) };
+  const set = (k: string, x: any) => setV({ ...c, [k]: x });
+  const base = c.base_url || data.defaults.base_url[c.provider];
+  const pick = (p: string) => { setV({ ...c, provider: p, model: '', base_url: '', effort: p === 'anthropic' ? c.effort : '' }); setModels(null); setKey(''); };
+  const body = () => ({ ...c, api_key: key || undefined });
+  const save = async () => {
+    setBusy('save');
+    try { await api('/api/v1/settings/ai', { method: 'PUT', body: body() }); toast('Assistant settings saved'); setV(null); setKey(''); resetAssistant(); reload(); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(''); }
+  };
+  const load = async () => {
+    setBusy('models');
+    try { const r = await api<any>('/api/v1/settings/ai/models', { method: 'POST', body: body() }); setModels(r.models); if (!r.models.length) toast('That endpoint lists no models'); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(''); }
+  };
+  const test = async () => {
+    setBusy('test');
+    try { const r = await api<any>('/api/v1/settings/ai/test', { method: 'POST' }); r.ok ? toast(`${r.model} answered in ${(r.ms / 1000).toFixed(1)} s`) : toast(r.error, 'err'); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(''); }
+  };
+  const excluded: string[] = c.excluded_tenants ?? [];
+  return (
+    <Panel title="AI assistant" aside={data.source === 'demo' ? <Status s="pending" label="Demo assistant" /> : data.configured && data.config?.enabled ? <Status s="active" label="On" /> : <Status s="disabled" label="Off" />}>
+      <div className="max-w-[700px] flex flex-col gap-3">
+        <p className="text-[13px] text-ink-2">The assistant summarizes incidents and turns plain-English questions into search queries. It only writes text for people to read: it doesn't change incidents or run anything by itself.</p>
+        {data.source === 'environment' && <p className="text-[13px] text-ink-2">These values come from the server's LOGGED_AI_* environment variables. Saving here takes precedence.</p>}
+        <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={!!c.enabled} onChange={(e) => set('enabled', e.target.checked)} /> Turn on the assistant</label>
+        <div><Segmented label="Model provider" value={c.provider} onChange={pick} options={AI_PROVIDERS} /></div>
+        {c.provider === 'anthropic' && <p className="text-[12.5px] text-ink-3">Uses Claude Opus 5.5 unless you choose another model. Create a key in the Claude Console (platform.claude.com), under API keys.</p>}
+        {c.provider === 'openrouter' && <p className="text-[12.5px] text-ink-3">One key reaches hundreds of models from many companies. Create it at openrouter.ai, under Keys.</p>}
+        {c.provider === 'local' && (
+          <Field label="Server URL" hint="An OpenAI-compatible endpoint the Logged server can reach: Ollama http://host:11434/v1, LM Studio http://host:1234/v1, vLLM http://host:8000/v1. Nothing leaves your network.">
+            <Input className="font-mono" value={c.base_url ?? ''} placeholder={data.defaults.base_url.local} onChange={(e) => set('base_url', e.target.value)} />
+          </Field>
+        )}
+        <Field label={c.provider === 'local' ? 'API key (optional)' : 'API key'} hint={data.api_key_set && !v?.provider ? 'Saved. Leave blank to keep it.' : undefined}>
+          <Input type="password" autoComplete="new-password" value={key} onChange={(e) => setKey(e.target.value)} />
+        </Field>
+        <Field label="Model" hint={c.provider === 'anthropic' ? 'Blank uses claude-opus-5-5.' : 'Load the list from the provider, or type the model ID.'}>
+          <div className="flex gap-2">
+            <Input className="flex-1 font-mono" value={c.model ?? ''} placeholder={data.defaults.model[c.provider] ?? ''} list="ai-models" onChange={(e) => set('model', e.target.value)} />
+            <Button type="button" disabled={busy === 'models'} onClick={load}>{busy === 'models' ? 'Loading' : 'Load models'}</Button>
+          </div>
+          {models && <datalist id="ai-models">{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</datalist>}
+          {models && <span className="text-[12px] text-ink-3">{models.length} models available; start typing to pick one.</span>}
+        </Field>
+        {c.provider === 'anthropic' && (
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Effort" hint="How much Claude thinks before answering. Opus 5.5 defaults to medium."><Select value={c.effort ?? ''} onChange={(x) => set('effort', x)} options={EFFORTS} /></Field>
+            <Field label="API URL" hint="Change only for an API gateway in front of Anthropic."><Input className="font-mono" value={c.base_url ?? ''} placeholder={base} onChange={(e) => set('base_url', e.target.value)} /></Field>
+          </div>
+        )}
+        <fieldset className="flex flex-col gap-2 mt-3">
+          <legend className="text-[14px] font-medium mb-2">What the assistant sees and who can use it</legend>
+          <label className="flex items-start gap-2 text-[13.5px]"><input type="checkbox" className="mt-1" checked={!!c.include_events} onChange={(e) => set('include_events', e.target.checked)} />
+            <span>Include up to 25 evidence events with incident summaries<span className="block text-[12.5px] text-ink-3">Normalized fields such as addresses, users, hosts and command lines, never raw log lines. Off sends only the incident and its alerts.</span></span></label>
+          <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={!!c.client_access} onChange={(e) => set('client_access', e.target.checked)} /> Let client analysts and admins use it on their own data</label>
+          <span className="text-[13px] text-ink-2 mt-1">Never send these clients' data</span>
+          <div className="grid sm:grid-cols-2 gap-x-4 gap-y-1">
+            {(me?.tenants ?? []).map((t) => (
+              <label key={t.ID} className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={excluded.includes(t.ID)} onChange={(e) => set('excluded_tenants', e.target.checked ? [...excluded, t.ID] : excluded.filter((x) => x !== t.ID))} />{t.Name}</label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="flex gap-2 pt-1">
+          <Button kind="primary" disabled={!!busy} onClick={save}>{busy === 'save' ? 'Checking' : 'Save assistant settings'}</Button>
+          {data.configured && <Button disabled={!!busy || !!v} title={v ? 'Save your changes first' : undefined} onClick={test}>{busy === 'test' ? 'Waiting for the model' : 'Send a test request'}</Button>}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 function Keys() {
   const { me, isProvider } = useSession();
   const { data, reload } = useApi<{ api_keys: any[] }>('/api/v1/api-keys');
@@ -441,7 +523,7 @@ function Usage() {
 export default function Settings() {
   const { isProvider, can } = useSession();
   const tabs: [string, string, boolean][] = [
-    ['clients', 'Clients', isProvider && can('tenants:write')], ['users', 'Users', can('users:read')], ['sign-in', 'Sign-in', can('platform:write')], ['email', 'Email', can('platform:write')], ['keys', 'API keys', can('apikeys:write')],
+    ['clients', 'Clients', isProvider && can('tenants:write')], ['users', 'Users', can('users:read')], ['sign-in', 'Sign-in', can('platform:write')], ['email', 'Email', can('platform:write')], ['ai', 'AI', can('platform:write')], ['keys', 'API keys', can('apikeys:write')],
     ['notifications', 'Notifications', can('notifications:write')], ['intel', 'Threat intel', can('rules:read')], ['audit', 'Audit log', can('audit:read')],
     ['usage', 'Usage', can('usage:read')],
   ];
@@ -460,6 +542,7 @@ export default function Settings() {
         <Route path="users" element={<Users />} />
         <Route path="sign-in" element={<SignIn />} />
         <Route path="email" element={<Email />} />
+        <Route path="ai" element={<AISettings />} />
         <Route path="keys" element={<Keys />} />
         <Route path="notifications" element={<Channels />} />
         <Route path="intel" element={<Intel />} />
