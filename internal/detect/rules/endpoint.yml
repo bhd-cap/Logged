@@ -1,0 +1,153 @@
+# Endpoint analytics (Windows Security/Sysmon, Linux) and vendor-specific escalations.
+id: bh-end-001
+name: Security event log cleared
+title: "Security log cleared on {{host}} by {{user}}"
+description: Clearing the Windows Security log is a classic anti-forensics step.
+severity: high
+tactics: [defense-evasion]
+techniques: [T1070.001]
+detection:
+  selection:
+    action: log_cleared
+  condition: selection
+entities: [host, user]
+dedup: 1h
+---
+id: bh-end-002
+name: Suspicious encoded PowerShell
+title: "Encoded/obfuscated PowerShell on {{host}}"
+description: PowerShell launched with an encoded command or download cradle.
+severity: high
+tactics: [execution]
+techniques: [T1059.001, T1027]
+logsource: {category: endpoint}
+detection:
+  ps:
+    process|endswith: [powershell.exe, pwsh.exe]
+  susp:
+    command_line|contains: [" -enc ", " -e ", "-EncodedCommand", "FromBase64String", "IEX(", "IEX (", "Invoke-Expression", "DownloadString", "DownloadFile", "-w hidden", "-WindowStyle Hidden", "bypass -nop"]
+  condition: ps and susp
+entities: [host, user]
+dedup: 2h
+---
+id: bh-end-003
+name: Service installed from suspicious path
+title: "Suspicious service installed on {{host}}: {{process}}"
+description: A new service points to a temp/user-writable path or a script interpreter.
+severity: high
+tactics: [persistence, privilege-escalation]
+techniques: [T1543.003]
+detection:
+  selection:
+    action: service_installed
+  susp:
+    process|contains: ['\temp\', '\appdata\', '\users\public\', '\programdata\', 'powershell', 'cmd.exe /c', 'cmd /c', 'rundll32', 'mshta', '%comspec%']
+  condition: selection and susp
+entities: [host]
+dedup: 2h
+---
+id: bh-end-004
+name: Credential dumping tooling
+title: "Credential dumping on {{host}}"
+description: Command lines associated with LSASS memory dumping or Mimikatz.
+severity: critical
+tactics: [credential-access]
+techniques: [T1003.001]
+detection:
+  selection:
+    command_line|contains: [sekurlsa, mimikatz, "lsadump::", "procdump -ma lsass", "procdump64 -ma lsass", "comsvcs.dll, MiniDump", "comsvcs.dll MiniDump", "MiniDump", "nanodump"]
+  condition: selection
+entities: [host, user]
+dedup: 1h
+---
+id: bh-end-005
+name: Shadow copy / backup destruction
+title: "Backup destruction command on {{host}}"
+description: Deleting shadow copies or disabling recovery is a near-certain ransomware precursor. Isolate the host immediately.
+severity: critical
+tactics: [impact]
+techniques: [T1490]
+detection:
+  selection:
+    command_line|contains: ["vssadmin delete shadows", "vssadmin.exe delete shadows", "shadowcopy delete", "wbadmin delete catalog", "wbadmin delete systemstatebackup", "recoveryenabled no", "bootstatuspolicy ignoreallfailures", "Win32_ShadowCopy"]
+  condition: selection
+entities: [host, user]
+dedup: 1h
+---
+id: bh-end-006
+name: Scheduled task created from suspicious path
+title: "Suspicious scheduled task on {{host}}: {{attrs.task_name}}"
+description: A scheduled task was registered by an unexpected user or references a script interpreter.
+severity: medium
+tactics: [persistence, execution]
+techniques: [T1053.005]
+detection:
+  selection:
+    action: scheduled_task_created
+  filter:
+    user|endswith: ["$"]
+  condition: selection and not filter
+entities: [host, user]
+dedup: 6h
+---
+id: bh-end-007
+name: Failed sudo attempts
+title: "Failed sudo by {{user}} on {{host}}"
+description: Repeated incorrect sudo passwords can indicate an attacker attempting privilege escalation.
+severity: medium
+tactics: [privilege-escalation]
+techniques: [T1548.003]
+detection:
+  selection:
+    source_type: linux
+    action: sudo
+    outcome: failure
+  condition: selection
+entities: [host, user]
+dedup: 2h
+---
+id: bh-ven-001
+name: EDR threat not mitigated
+title: "Unmitigated EDR threat on {{host}}: {{signature}}"
+description: The endpoint agent detected a threat but reports it as not mitigated. Manual response required.
+severity: critical
+tactics: [execution]
+techniques: [T1204]
+detection:
+  selection:
+    category: alert
+    attrs.mitigation_status: [not_mitigated, mitigation_failed, marked_as_benign_failed, active]
+  condition: selection
+entities: [host, file_hash]
+dedup: 12h
+---
+id: bh-cp-001
+name: Check Point Anti-Bot — infected host
+title: "Bot communication from {{src_ip}}: {{signature}}"
+description: Check Point Anti-Bot identified command-and-control traffic. The internal host is likely infected.
+severity: high
+tactics: [command-and-control]
+techniques: [T1071]
+detection:
+  selection:
+    source_type: checkpoint
+    product|contains: anti-bot
+  condition: selection
+entities: [src_ip, signature]
+dedup: 6h
+---
+id: bh-cp-002
+name: Check Point Threat Emulation — malicious file
+title: "Malicious file {{file_path}} delivered to {{dst_ip}}"
+description: Sandbox emulation classified a downloaded or emailed file as malicious.
+severity: high
+tactics: [initial-access, execution]
+techniques: [T1566, T1204.002]
+detection:
+  selection:
+    source_type: checkpoint
+    product|contains: [threat emulation, anti-virus]
+    action: [alert, allow]
+  condition: selection
+entities: [dst_ip, file_hash]
+dedup: 6h

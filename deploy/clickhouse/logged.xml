@@ -1,0 +1,23 @@
+<!-- Logged ClickHouse tuning: async inserts for many small collector batches,
+     bounded memory, and quieter system logs. -->
+<clickhouse>
+    <logger><level>warning</level></logger>
+    <max_server_memory_usage_to_ram_ratio>0.8</max_server_memory_usage_to_ram_ratio>
+    <profiles>
+        <default>
+            <async_insert>1</async_insert>
+            <wait_for_async_insert>1</wait_for_async_insert>
+            <async_insert_busy_timeout_ms>1000</async_insert_busy_timeout_ms>
+            <max_execution_time>120</max_execution_time>
+            <max_memory_usage>8000000000</max_memory_usage>
+        </default>
+    </profiles>
+    <query_log replace="1">
+        <database>system</database><table>query_log</table>
+        <ttl>event_date + INTERVAL 7 DAY</ttl>
+    </query_log>
+    <part_log remove="1"/>
+    <trace_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+</clickhouse>

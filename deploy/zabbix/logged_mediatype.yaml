@@ -1,0 +1,63 @@
+# Zabbix 7.0 webhook media type: forwards problems/recoveries to Logged.
+# Import: Alerts > Media types > Import.
+zabbix_export:
+  version: '7.0'
+  media_types:
+  - name: Logged
+    type: WEBHOOK
+    parameters:
+    - name: url
+      value: https://logged.example.com
+    - name: tenant
+      value: '{ALERT.SENDTO}'
+    - name: api_key
+      value: <API key with ingest scope>
+    - name: event_id
+      value: '{EVENT.ID}'
+    - name: event_name
+      value: '{EVENT.NAME}'
+    - name: event_date
+      value: '{EVENT.DATE}'
+    - name: event_time
+      value: '{EVENT.TIME}'
+    - name: event_value
+      value: '{EVENT.VALUE}'
+    - name: severity
+      value: '{EVENT.SEVERITY}'
+    - name: status
+      value: '{EVENT.STATUS}'
+    - name: event_tags
+      value: '{EVENT.TAGS}'
+    - name: trigger_id
+      value: '{TRIGGER.ID}'
+    - name: host
+      value: '{HOST.HOST}'
+    - name: host_ip
+      value: '{HOST.IP}'
+    - name: message
+      value: '{ALERT.MESSAGE}'
+    - name: HTTPProxy
+      value: ''
+    script: "var Logged = {\n    send: function (params) {\n        var required = ['url', 'tenant', 'api_key'];\n        required.forEach(function (k) {\n            if (typeof params[k] !== 'string' ||\
+      \ params[k].trim() === '' || params[k].indexOf('{') === 0) {\n                throw 'Parameter \"' + k + '\" is missing. Set it on the media type or the user media.';\n            }\n        });\n\
+      \        var url = params.url.replace(/\\/+$/, '') + '/api/v1/tenants/' + encodeURIComponent(params.tenant) + '/ingest/webhook/zabbix';\n        var body = {};\n        Object.keys(params).forEach(function\
+      \ (k) {\n            if (k !== 'api_key' && k !== 'url' && k !== 'tenant' && k !== 'HTTPProxy') { body[k] = params[k]; }\n        });\n        var req = new HttpRequest();\n        if (typeof params.HTTPProxy\
+      \ === 'string' && params.HTTPProxy.trim() !== '') { req.setProxy(params.HTTPProxy); }\n        req.addHeader('Content-Type: application/json');\n        req.addHeader('Authorization: Bearer ' + params.api_key);\n\
+      \        var resp = req.post(url, JSON.stringify([body]));\n        if (req.getStatus() < 200 || req.getStatus() >= 300) {\n            throw 'Logged returned HTTP ' + req.getStatus() + ': ' + resp;\n\
+      \        }\n        return 'OK';\n    }\n};\ntry {\n    return Logged.send(JSON.parse(value));\n} catch (e) {\n    Zabbix.log(3, '[Logged webhook] ' + e);\n    throw 'Sending failed: ' + e;\n}"
+    timeout: 10s
+    description: Sends Zabbix problems and recoveries to Logged, where they are stored with the client's logs and correlated with security events. Send to = the Logged client id (e.g. riverbend-health).
+      api_key = a Logged API key with the ingest scope for that client.
+    message_templates:
+    - event_source: TRIGGERS
+      operation_mode: PROBLEM
+      subject: 'Problem: {EVENT.NAME}'
+      message: '{EVENT.NAME} on {HOST.NAME}'
+    - event_source: TRIGGERS
+      operation_mode: RECOVERY
+      subject: 'Resolved: {EVENT.NAME}'
+      message: '{EVENT.NAME} resolved on {HOST.NAME}'
+    - event_source: TRIGGERS
+      operation_mode: UPDATE
+      subject: 'Updated: {EVENT.NAME}'
+      message: '{EVENT.UPDATE.MESSAGE}'

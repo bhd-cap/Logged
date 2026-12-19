@@ -1,0 +1,219 @@
+# Network & firewall analytics (NDR). One YAML document per rule.
+id: bh-net-001
+name: Port scan (vertical)
+title: "Port scan from {{src_ip}} against {{dst_ip}} ({{count}} ports)"
+description: A single source probed many ports on one destination in a short window.
+severity: medium
+tactics: [discovery]
+techniques: [T1046]
+logsource: {category: network}
+detection:
+  selection:
+    src_ip|exists: true
+  condition: selection
+threshold: {group_by: [src_ip, dst_ip], distinct: dst_port, count: 25, window: 5m}
+entities: [src_ip]
+dedup: 2h
+---
+id: bh-net-002
+name: Network sweep (horizontal scan)
+title: "Host sweep from {{src_ip}} on port {{dst_port}} ({{count}} hosts)"
+description: A single source contacted many hosts on the same port — typical of worm propagation or reconnaissance.
+severity: medium
+tactics: [discovery]
+techniques: [T1046, T1018]
+logsource: {category: network}
+detection:
+  selection:
+    dst_port|gt: 0
+  condition: selection
+threshold: {group_by: [src_ip, dst_port], distinct: dst_ip, count: 30, window: 5m}
+entities: [src_ip]
+dedup: 2h
+---
+id: bh-net-003
+name: Inbound remote-admin service allowed from internet
+title: "Inbound {{app}} {{dst_port}} allowed from {{src_ip}} to {{dst_ip}}"
+description: The firewall allowed an internet source to reach a remote administration or database port. Confirm the exposure is intended and protected by MFA/VPN.
+severity: high
+tactics: [initial-access]
+techniques: [T1133, T1021]
+logsource: {category: network}
+detection:
+  selection:
+    direction: inbound
+    action: allow
+    dst_port: [3389, 445, 139, 22, 23, 5985, 5986, 1433, 3306, 5432, 5900, 135]
+  condition: selection
+entities: [src_ip, dst_ip]
+dedup: 6h
+---
+id: bh-net-004
+name: Internal lateral movement fan-out
+title: "{{src_ip}} connected to {{count}} internal hosts over admin protocols"
+description: One internal host reached many internal hosts over SMB/RDP/WinRM/SSH/RPC — consistent with lateral movement or ransomware staging.
+severity: high
+tactics: [lateral-movement]
+techniques: [T1021.001, T1021.002, T1021.006]
+logsource: {category: network}
+detection:
+  selection:
+    direction: internal
+    dst_port: [445, 3389, 5985, 5986, 22, 135]
+  filter_denied:
+    action: deny
+  condition: selection and not filter_denied
+threshold: {group_by: [src_ip], distinct: dst_ip, count: 15, window: 10m}
+entities: [src_ip]
+dedup: 2h
+---
+id: bh-net-005
+name: Outbound connection on C2 / anonymizer port
+title: "Outbound {{protocol}}/{{dst_port}} from {{src_ip}} to {{dst_ip}}"
+description: Allowed outbound traffic on a port commonly used by remote-access trojans, IRC botnets or Tor.
+severity: medium
+tactics: [command-and-control]
+techniques: [T1571, T1090.003]
+logsource: {category: network}
+detection:
+  selection:
+    direction: outbound
+    dst_port: [4444, 1337, 31337, 6666, 6667, 6697, 9001, 9030, 9050, 9150, 2222, 8888]
+  filter_denied:
+    action: deny
+  condition: selection and not filter_denied
+entities: [src_ip, dst_ip]
+dedup: 6h
+---
+id: bh-net-006
+name: Inbound deny flood from single source
+title: "{{count}} denied connections from {{src_ip}} in {{window}}"
+description: A single internet source generated a large volume of denied traffic (scanning, brute force or DoS attempt).
+severity: low
+tactics: [reconnaissance]
+techniques: [T1595]
+logsource: {category: network}
+detection:
+  selection:
+    direction: inbound
+    action: deny
+  condition: selection
+threshold: {group_by: [src_ip], count: 500, window: 5m}
+entities: [src_ip]
+dedup: 6h
+---
+id: bh-net-007
+name: SMB to the internet
+title: "SMB from {{src_ip}} to internet host {{dst_ip}}"
+description: Outbound SMB can leak NTLM credentials or indicate data theft; it should be blocked at the edge.
+severity: medium
+tactics: [exfiltration, credential-access]
+techniques: [T1048, T1187]
+logsource: {category: network}
+detection:
+  selection:
+    direction: outbound
+    dst_port: [445, 139]
+  filter_denied:
+    action: deny
+  condition: selection and not filter_denied
+entities: [src_ip, dst_ip]
+dedup: 6h
+---
+id: bh-net-008
+name: DNS tunneling (high-entropy subdomains)
+title: "Possible DNS tunneling from {{src_ip}} via {{attrs.dns_base_domain}}"
+description: Many long, high-entropy subdomain queries to one base domain — a common exfiltration and C2 channel.
+severity: high
+tactics: [command-and-control, exfiltration]
+techniques: [T1071.004, T1048.003]
+logsource: {category: dns}
+detection:
+  selection:
+    attrs.dns_entropy|gte: 3.8
+    attrs.dns_label_len|gte: 25
+  condition: selection
+threshold: {group_by: [src_ip, attrs.dns_base_domain], count: 30, window: 10m}
+entities: [src_ip]
+dedup: 6h
+---
+id: bh-net-009
+name: High-severity IDS/IPS signature
+title: "IDS: {{signature}} ({{src_ip}} → {{dst_ip}})"
+description: A network sensor (firewall IPS, Suricata, Zeek notice) raised a high or critical severity signature.
+severity: high
+tactics: [initial-access]
+techniques: [T1190]
+logsource: {category: ids}
+detection:
+  selection:
+    severity|gte: 4
+  condition: selection
+entities: [src_ip, dst_ip, signature]
+dedup: 1h
+---
+id: bh-net-010
+name: Burst of medium IDS signatures from one source
+title: "{{count}} IDS signatures from {{src_ip}} in {{window}}"
+description: Repeated medium-severity IDS hits from one source often indicate an active exploitation attempt.
+severity: medium
+tactics: [initial-access]
+techniques: [T1190]
+logsource: {category: ids}
+detection:
+  selection:
+    severity: 3
+  condition: selection
+threshold: {group_by: [src_ip], count: 20, window: 10m}
+entities: [src_ip]
+dedup: 2h
+---
+id: bh-net-011
+name: Anonymizer / Tor application detected
+title: "Anonymizer traffic ({{app}}) from {{src_ip}}"
+description: Firewall application control identified Tor or an anonymizing proxy.
+severity: medium
+tactics: [command-and-control, defense-evasion]
+techniques: [T1090.003]
+detection:
+  app:
+    app|contains: [tor, psiphon, ultrasurf, hotspot shield]
+  category:
+    attrs.app_category|contains: [anonymizer, proxy avoidance]
+  condition: app or category
+entities: [src_ip]
+dedup: 6h
+---
+id: bh-net-012
+name: Many internal hosts blocked to one destination
+title: "{{hosts}} internal hosts blocked reaching {{dst_ip}}"
+description: Multiple internal hosts repeatedly tried to reach the same blocked external destination — possible spreading malware or blocked C2.
+severity: medium
+tactics: [command-and-control]
+techniques: [T1071]
+type: scheduled
+scheduled:
+  query: "action:deny direction:outbound | stats count() as denies, dc(src_ip) as hosts by dst_ip"
+  field: hosts
+  op: ">="
+  threshold: 10
+  interval: 1h
+  lookback: 1h
+dedup: 12h
+---
+id: bh-net-013
+name: High outbound volume per host (24h)
+title: "{{src_ip}} sent {{bytes}} bytes outbound in 24h"
+description: Long-window outbound volume check that complements the hourly baseline analytic.
+severity: medium
+tactics: [exfiltration]
+techniques: [T1048, T1567]
+type: scheduled
+scheduled:
+  query: "direction:outbound | stats sum(bytes_out) as bytes by src_ip"
+  field: bytes
+  op: ">"
+  threshold: 20000000000
+  interval: 1h
+  lookback: 24h
+dedup: 24h

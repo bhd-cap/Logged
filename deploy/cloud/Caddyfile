@@ -1,0 +1,17 @@
+# Automatic HTTPS (Let's Encrypt) in front of the Logged server.
+{$LOGGED_DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 64MB
+	}
+	reverse_proxy server:8080 {
+		header_up X-Forwarded-Proto {scheme}
+		transport http {
+			read_timeout 120s
+		}
+	}
+	log {
+		output stdout
+		format json
+	}
+}

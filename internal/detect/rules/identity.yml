@@ -1,0 +1,231 @@
+# Identity & access analytics (Windows, Linux, Entra ID, VPN, firewall admin).
+id: bh-auth-001
+name: Brute force from single source
+title: "Brute force: {{count}} failed logins from {{src_ip}}"
+description: Many failed authentications from one source in a short window.
+severity: medium
+tactics: [credential-access]
+techniques: [T1110.001]
+logsource: {category: authentication}
+detection:
+  selection:
+    outcome: failure
+    src_ip|exists: true
+  condition: selection
+threshold: {group_by: [src_ip], count: 20, window: 5m}
+entities: [src_ip]
+dedup: 2h
+---
+id: bh-auth-002
+name: Password spray
+title: "Password spray from {{src_ip}} against {{count}} accounts"
+description: One source failed authentication against many different accounts — a low-and-slow guessing technique that evades lockout.
+severity: high
+tactics: [credential-access]
+techniques: [T1110.003]
+logsource: {category: authentication}
+detection:
+  selection:
+    outcome: failure
+  condition: selection
+threshold: {group_by: [src_ip], distinct: user, count: 10, window: 15m}
+entities: [src_ip]
+dedup: 4h
+---
+id: bh-auth-003
+name: Brute force followed by successful login
+title: "Account {{user}} logged in after repeated failures"
+description: Several failed logins were followed by a success for the same account — the guess may have worked. Reset credentials and review the session.
+severity: high
+tactics: [credential-access, initial-access]
+techniques: [T1110, T1078]
+type: sequence
+logsource: {category: authentication}
+sequence:
+  by: [user]
+  window: 20m
+  steps:
+    - name: failures
+      count: 8
+      detection:
+        f: {outcome: failure}
+        condition: f
+    - name: success
+      detection:
+        s: {outcome: success}
+        condition: s
+entities: [user, src_ip]
+dedup: 4h
+---
+id: bh-auth-004
+name: Mass account lockouts
+title: "{{count}} accounts locked out in {{window}}"
+description: Many accounts locked out at once usually means a password spray in progress.
+severity: high
+tactics: [credential-access]
+techniques: [T1110.003]
+detection:
+  selection:
+    action: account_locked
+  condition: selection
+threshold: {group_by: [tenant_id], distinct: target_user, count: 5, window: 15m}
+dedup: 2h
+---
+id: bh-auth-005
+name: Privileged account login from the internet
+title: "Privileged login {{user}} from external IP {{src_ip}}"
+description: A root/administrator-class account authenticated successfully from a public IP address to an on-premises system (SSH, RDP, VPN, device admin). Cloud IdP sign-ins are covered by the risky sign-in rules.
+severity: high
+tactics: [initial-access]
+techniques: [T1078.003, T1133]
+logsource: {category: authentication}
+detection:
+  selection:
+    outcome: success
+    src_ip|exists: true
+  privileged:
+    - user: [root, administrator, admin, sa]
+    - user|startswith: [adm-, admin_, admin.]
+    - user|endswith: [-admin, _admin, .admin, -adm]
+  internal:
+    src_ip|cidr: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, 100.64.0.0/10, "fc00::/7", "::1/128"]
+  cloud_idp:
+    source_type: [entra_id, m365_defender, okta, google_workspace]
+  condition: selection and privileged and not internal and not cloud_idp
+entities: [user, src_ip]
+dedup: 6h
+---
+id: bh-auth-006
+name: Risky Entra ID sign-in succeeded
+title: "Risky sign-in ({{attrs.risk_level}}) for {{user}} from {{src_ip}}"
+description: Microsoft Entra ID Protection flagged a successful sign-in as risky.
+severity: high
+tactics: [initial-access]
+techniques: [T1078.004]
+detection:
+  selection:
+    source_type: entra_id
+    outcome: success
+    attrs.risk_level: [high, medium]
+  condition: selection
+entities: [user, src_ip]
+dedup: 6h
+---
+id: bh-auth-007
+name: MFA fatigue (push bombing)
+title: "MFA push fatigue against {{user}} ({{count}} denied prompts)"
+description: Repeated MFA denials/timeouts for one user suggest an attacker with the password spamming push requests.
+severity: high
+tactics: [credential-access]
+techniques: [T1621]
+detection:
+  selection:
+    source_type: entra_id
+    attrs.result_code: "500121"
+  condition: selection
+threshold: {group_by: [user], count: 4, window: 15m}
+entities: [user]
+dedup: 4h
+---
+id: bh-auth-008
+name: Legacy authentication succeeded
+title: "Legacy auth ({{attrs.client_app}}) success for {{user}}"
+description: Legacy protocols bypass MFA and Conditional Access. Block them with a Conditional Access policy.
+severity: medium
+tactics: [initial-access, defense-evasion]
+techniques: [T1078.004]
+detection:
+  selection:
+    source_type: entra_id
+    outcome: success
+    attrs.client_app: [IMAP4, POP3, "Authenticated SMTP", "Exchange ActiveSync", "Other clients", "Exchange Web Services", MAPI]
+  condition: selection
+entities: [user]
+dedup: 24h
+---
+id: bh-auth-009
+name: VPN brute force
+title: "VPN brute force: {{count}} failures from {{src_ip}}"
+description: Repeated VPN/remote-access authentication failures from one source.
+severity: medium
+tactics: [credential-access]
+techniques: [T1110, T1133]
+logsource: {category: vpn}
+detection:
+  selection:
+    outcome: failure
+  condition: selection
+threshold: {group_by: [src_ip], count: 15, window: 10m}
+entities: [src_ip]
+dedup: 2h
+---
+id: bh-iam-001
+name: Member added to privileged group
+title: "{{target_user}} added to privileged group {{attrs.group}} by {{user}}"
+description: An account was added to Domain Admins, Administrators, sudo/wheel or a similar group.
+severity: high
+tactics: [persistence, privilege-escalation]
+techniques: [T1098]
+detection:
+  selection:
+    action: group_member_added
+    tags: privileged_group
+  condition: selection
+entities: [user, target_user, host]
+dedup: 1h
+---
+id: bh-iam-002
+name: Account created and deleted quickly
+title: "Account {{target_user}} created and deleted within 1h"
+description: Short-lived accounts are a common attacker technique to perform actions and remove traces.
+severity: medium
+tactics: [persistence, defense-evasion]
+techniques: [T1136, T1070]
+type: sequence
+sequence:
+  by: [target_user]
+  window: 1h
+  steps:
+    - name: created
+      detection:
+        c: {action: user_created}
+        condition: c
+    - name: deleted
+      detection:
+        d: {action: user_deleted}
+        condition: d
+entities: [target_user, user]
+dedup: 6h
+---
+id: bh-iam-003
+name: Entra directory role assigned
+title: "Entra role assignment by {{user}}: {{message}}"
+description: A user was added to an Entra ID directory role (Global Administrator, Privileged Role Administrator, ...).
+severity: high
+tactics: [privilege-escalation, persistence]
+techniques: [T1098.003]
+detection:
+  selection:
+    source_type: entra_id
+    category: iam
+    action|contains: [add member to role, add eligible member to role]
+  condition: selection
+entities: [user, target_user]
+dedup: 1h
+---
+id: bh-iam-004
+name: Firewall/network device admin login failure burst
+title: "{{count}} failed admin logins on {{host}}"
+description: Repeated administrator login failures on a firewall or network device.
+severity: medium
+tactics: [credential-access]
+techniques: [T1110]
+detection:
+  selection:
+    category: authentication
+    outcome: failure
+    source_type: [fortinet, checkpoint, paloalto, cisco_asa, sonicwall, meraki, pfsense]
+  condition: selection
+threshold: {group_by: [host], count: 10, window: 10m}
+entities: [host]
+dedup: 2h
