@@ -579,6 +579,13 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, rc *reqCtx) er
 	for _, v := range eps {
 		totalEPS += v
 	}
+	// the queue is priority order: score (which includes host risk), then recency
+	sort.SliceStable(incidents, func(i, j int) bool {
+		if incidents[i].Score != incidents[j].Score {
+			return incidents[i].Score > incidents[j].Score
+		}
+		return incidents[i].LastSeen.After(incidents[j].LastSeen)
+	})
 	var recent []meta.Incident
 	for _, in := range incidents {
 		in.Timeline, in.Comments = nil, nil

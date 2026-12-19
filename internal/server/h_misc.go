@@ -302,6 +302,7 @@ func (s *Server) importVulns(w http.ResponseWriter, r *http.Request, rc *reqCtx)
 		}
 	}
 	s.audit(r, rc, rc.Tenant, "import", "vulnerabilities", "", itoa(len(b.Findings)))
+	s.refreshHostRisk(r.Context(), rc.Tenant)
 	writeJSON(w, 200, map[string]int{"imported": len(b.Findings)})
 	return nil
 }

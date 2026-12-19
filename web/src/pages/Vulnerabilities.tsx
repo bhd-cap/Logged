@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api, useApi, tenantPath } from '../lib/api';
 import { useSession } from '../lib/session';
 import { ago, stamp } from '../lib/format';
@@ -44,6 +44,8 @@ export function Vulnerabilities() {
   const tenant = useTenant();
   const { tenantName, can } = useSession();
   const [tab, setTab] = useState<'findings' | 'assets' | 'scans'>('findings');
+  const [params, setParams] = useSearchParams();
+  const assetFilter = (params.get('asset') ?? '').toLowerCase();
   const [status, setStatus] = useState<'open' | 'accepted' | 'fixed' | 'all'>('open');
   const [open, setOpen] = useState<Vuln | null>(null);
   const [asset, setAsset] = useState<Asset | null>(null);
@@ -53,8 +55,14 @@ export function Vulnerabilities() {
   const scans = useApi<{ scans: ScanRun[] }>(tab === 'scans' ? `/api/v1/tenants/${tenant}/scans` : null, [tab], 15000);
   const all = tenant === 'all';
   const write = can('vulns:write');
-  const rows = useMemo(() => [...(vulns.data?.vulnerabilities ?? [])].sort((a, b) =>
-    Number(!!b.kev) - Number(!!a.kev) || b.severity - a.severity || (b.cvss ?? 0) - (a.cvss ?? 0) || (b.epss ?? 0) - (a.epss ?? 0)), [vulns.data]);
+  const rows = useMemo(() => [...(vulns.data?.vulnerabilities ?? [])]
+    .filter((v) => {
+      if (!assetFilter) return true;
+      const host = (v.asset_host ?? '').toLowerCase();
+      if (/^[\d.:]+$/.test(assetFilter)) return v.asset_ip === assetFilter || host === assetFilter;
+      return host === assetFilter || host.split('.')[0] === assetFilter.split('.')[0];
+    })
+    .sort((a, b) => Number(!!b.kev) - Number(!!a.kev) || b.severity - a.severity || (b.cvss ?? 0) - (a.cvss ?? 0) || (b.epss ?? 0) - (a.epss ?? 0)), [vulns.data, assetFilter]);
   const bySev = counts.data?.open_by_severity ?? {};
 
   return (
@@ -73,8 +81,9 @@ export function Vulnerabilities() {
 
       {tab === 'findings' && (
         <>
-          <div className="flex justify-between items-center mb-2">
+          <div className="flex flex-wrap gap-3 justify-between items-center mb-2">
             <Segmented label="Status" value={status} onChange={setStatus} options={[{ value: 'open', label: 'Open' }, { value: 'accepted', label: 'Accepted' }, { value: 'fixed', label: 'Fixed' }, { value: 'all', label: 'All' }]} />
+            {assetFilter && <span className="text-[13px] text-ink-2">Showing findings for <Mono>{params.get('asset')}</Mono> <Button kind="quiet" onClick={() => { params.delete('asset'); setParams(params); }}>Show all</Button></span>}
           </div>
           <ErrorNote error={vulns.error} />
           <Loading loading={vulns.loading && !!vulns.data}>

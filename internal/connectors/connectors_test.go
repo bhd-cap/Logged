@@ -57,7 +57,7 @@ func TestSentinelOneRoutingAndPaging(t *testing.T) {
 		calls++
 		threat := func(id, site, mit string) map[string]any {
 			return map[string]any{"id": id,
-				"threatInfo":         map[string]any{"threatName": "evil.exe", "confidenceLevel": "malicious", "mitigationStatus": mit, "sha256": "ABC", "createdAt": "2026-12-18T08:00:00Z", "updatedAt": "2026-12-18T08:05:00Z", "classification": "Ransomware"},
+				"threatInfo":         map[string]any{"threatName": "evil.exe", "confidenceLevel": "malicious", "mitigationStatus": mit, "sha256": "ABC", "createdAt": fx(0), "updatedAt": fx(5), "classification": "Ransomware"},
 				"agentRealtimeInfo":  map[string]any{"agentComputerName": "WS-" + id, "siteId": site, "siteName": "Site " + site},
 				"agentDetectionInfo": map[string]any{"agentIpV4": "10.0.0.5", "agentLastLoggedInUserName": "CORP\\jdoe"},
 				"indicators":         []any{map[string]any{"tactics": []any{map[string]any{"name": "Impact", "techniques": []any{map[string]any{"name": "T1486"}}}}}},
@@ -78,7 +78,7 @@ func TestSentinelOneRoutingAndPaging(t *testing.T) {
 	if e.Severity != schema.SevCritical || e.Host != "WS-1" || e.FileHash != "ABC" || e.Attrs["mitre_technique"] != "T1486" || e.Attrs["org_id"] != "s-acme" {
 		t.Fatalf("%+v", e)
 	}
-	if c.UnmappedOrgs["s-unknown"] != "Site s-unknown" || c.LastCount != 2 || c.Checkpoint != "2026-12-18T08:05:00Z" || c.LastError != "" {
+	if c.UnmappedOrgs["s-unknown"] != "Site s-unknown" || c.LastCount != 2 || c.Checkpoint != fx(5) || c.LastError != "" {
 		t.Fatalf("connector state %+v", c)
 	}
 }
@@ -98,7 +98,7 @@ func TestHuntress(t *testing.T) {
 		case r.URL.Path == "/v1/incident_reports":
 			json.NewEncoder(w).Encode(map[string]any{"incident_reports": []any{
 				map[string]any{"id": 9001, "organization_id": 42, "agent_id": 7, "severity": "critical", "status": "sent", "platform": "windows",
-					"subject": "CRITICAL - Incident on ACME-DC01 (Acme Corp)", "summary": "Cobalt Strike beacon", "sent_at": "2026-12-18T07:00:00Z", "updated_at": "2026-12-18T07:10:00Z",
+					"subject": "CRITICAL - Incident on ACME-DC01 (Acme Corp)", "summary": "Cobalt Strike beacon", "sent_at": fx(-60), "updated_at": fx(-50),
 					"indicator_types": []any{"process_detections", "footholds"}},
 			}, "pagination": map[string]any{}})
 		default:
@@ -170,24 +170,24 @@ func TestEntraAndDefender(t *testing.T) {
 		case r.URL.Path == "/v1.0/auditLogs/signIns":
 			if r.URL.Query().Get("$skiptoken") == "" {
 				json.NewEncoder(w).Encode(map[string]any{"value": []any{
-					map[string]any{"id": "s1", "createdDateTime": "2026-12-18T08:00:00Z", "userPrincipalName": "jdoe@acme.com", "ipAddress": "203.0.113.7", "appDisplayName": "Office 365",
+					map[string]any{"id": "s1", "createdDateTime": fx(0), "userPrincipalName": "jdoe@acme.com", "ipAddress": "203.0.113.7", "appDisplayName": "Office 365",
 						"clientAppUsed": "Browser", "riskLevelDuringSignIn": "high", "status": map[string]any{"errorCode": 0},
 						"location": map[string]any{"city": "Bucharest", "countryOrRegion": "RO", "geoCoordinates": map[string]any{"latitude": 44.43, "longitude": 26.1}}},
 				}, "@odata.nextLink": srvURL + "/v1.0/auditLogs/signIns?$skiptoken=x"})
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]any{"value": []any{
-				map[string]any{"id": "s2", "createdDateTime": "2026-12-18T08:01:00Z", "userPrincipalName": "jdoe@acme.com", "ipAddress": "203.0.113.7", "status": map[string]any{"errorCode": 50126, "failureReason": "Invalid username or password"}},
-				map[string]any{"id": "s3", "createdDateTime": "2026-12-18T08:02:00Z", "userPrincipalName": "jdoe@acme.com", "status": map[string]any{"errorCode": 50074}},
+				map[string]any{"id": "s2", "createdDateTime": fx(1), "userPrincipalName": "jdoe@acme.com", "ipAddress": "203.0.113.7", "status": map[string]any{"errorCode": 50126, "failureReason": "Invalid username or password"}},
+				map[string]any{"id": "s3", "createdDateTime": fx(2), "userPrincipalName": "jdoe@acme.com", "status": map[string]any{"errorCode": 50074}},
 			}})
 		case r.URL.Path == "/v1.0/auditLogs/directoryAudits":
-			json.NewEncoder(w).Encode(map[string]any{"value": []any{map[string]any{"id": "a1", "activityDateTime": "2026-12-18T08:03:00Z", "activityDisplayName": "Add member to role",
+			json.NewEncoder(w).Encode(map[string]any{"value": []any{map[string]any{"id": "a1", "activityDateTime": fx(3), "activityDisplayName": "Add member to role",
 				"category": "RoleManagement", "result": "success", "initiatedBy": map[string]any{"user": map[string]any{"userPrincipalName": "admin@acme.com"}},
 				"targetResources": []any{map[string]any{"type": "User", "userPrincipalName": "mallory@acme.com"}, map[string]any{"type": "Role", "displayName": "Global Administrator",
 					"modifiedProperties": []any{map[string]any{"displayName": "Role.DisplayName", "newValue": "\"Global Administrator\""}}}}}}})
 		case r.URL.Path == "/v1.0/security/alerts_v2":
 			json.NewEncoder(w).Encode(map[string]any{"value": []any{map[string]any{"id": "da1", "title": "Suspicious inbox forwarding rule", "severity": "high", "status": "new",
-				"serviceSource": "microsoftDefenderForOffice365", "category": "Exfiltration", "createdDateTime": "2026-12-18T08:04:00Z", "lastUpdateDateTime": "2026-12-18T08:04:00Z",
+				"serviceSource": "microsoftDefenderForOffice365", "category": "Exfiltration", "createdDateTime": fx(4), "lastUpdateDateTime": fx(4),
 				"mitreTechniques": []any{"T1114.003"}, "evidence": []any{map[string]any{"userAccount": map[string]any{"userPrincipalName": "jdoe@acme.com"}}}}}})
 		}
 	}))
@@ -224,7 +224,7 @@ func TestEntraAndDefender(t *testing.T) {
 	}
 	var cp entraCheckpoint
 	_ = json.Unmarshal([]byte(c.Checkpoint), &cp)
-	if !cp.SignIns.Equal(time.Date(2026, 12, 18, 8, 2, 0, 0, time.UTC)) {
+	if !cp.SignIns.Equal(fxTime(2)) {
 		t.Fatalf("checkpoint %+v", cp)
 	}
 }
@@ -300,3 +300,12 @@ func TestRegistryHasAllConnectors(t *testing.T) {
 		}
 	}
 }
+
+// Fixture times are recent on purpose: on a first run connectors only look
+// back 24 hours, so fixed dates would start failing a day after they were written.
+var fxBase = time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Minute)
+
+func fxTime(m int) time.Time { return fxBase.Add(time.Duration(m) * time.Minute) }
+
+// fx is a fixture timestamp m minutes after fxBase.
+func fx(m int) string { return fxTime(m).Format(time.RFC3339) }

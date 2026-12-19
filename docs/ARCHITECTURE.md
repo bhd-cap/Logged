@@ -27,7 +27,7 @@ vendor APIs ◀── connectors (scheduled pulls) ───┤
    - Private IPs only link alerts that have no stronger entity.
    - The client's own internet edge address and the observing firewall are never used as links, because they would glue unrelated activity together.
    - A high or critical alert opens an incident on its own. Medium alerts open one when they arrive from more than one signal.
-   - The incident score combines severity, the number of ATT&CK tactics, the number of independent sources and how far along the kill chain the activity has progressed.
+   - The incident score combines severity, the number of ATT&CK tactics, the number of independent sources, how far along the kill chain the activity has progressed, and **host risk**: what is known to be vulnerable on the hosts involved (see [DETECTIONS.md](DETECTIONS.md#host-risk)).
 7. **Notify.** Notifications go to Microsoft Teams (Adaptive Cards), Slack, or signed webhooks (`X-Logged-Signature: sha256=HMAC(timestamp.body)`). Each channel can filter by severity and client.
 
 ## Storage

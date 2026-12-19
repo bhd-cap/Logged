@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bhd-cap/logged/internal/detect"
 	"github.com/bhd-cap/logged/internal/scanner"
 	"github.com/bhd-cap/logged/internal/vulndb"
 	"gopkg.in/yaml.v3"
@@ -261,5 +262,57 @@ func TestOpenAPISpecParses(t *testing.T) {
 		if _, ok := paths[p]; !ok {
 			t.Errorf("openapi.yaml is missing %s", p)
 		}
+	}
+}
+
+func TestScanRaisesIncidentHostRisk(t *testing.T) {
+	e := setup(t)
+	e.s.CVE = stubCVE{"cpe:2.3:a:openbsd:openssh:7.4": {
+		{ID: "CVE-2023-38408", Summary: "ssh-agent remote code execution.", CVSS: 9.8},
+		{ID: "CVE-2021-41617", Summary: "sshd privilege escalation.", CVSS: 7.0, KEV: true},
+	}}
+	admin := e.login("admin@bh.test")
+	_, d := admin.do("POST", "/api/v1/tenants/acme/collectors", map[string]any{"name": "hq"})
+	tok := d["token"].(string)
+
+	// an open incident about 10.0.0.5, before anything is known about that host
+	_, in, err := e.s.Corr.Handle(context.Background(), detect.Detection{TenantID: "acme", RuleID: "ndr-beacon", RuleName: "Beaconing",
+		Title: "10.0.0.5 beaconing to 203.0.113.66", Severity: 4, Source: "ndr", Entities: map[string][]string{"ip": {"10.0.0.5"}},
+		GroupKey: "ndr-beacon|10.0.0.5", Time: time.Now().UTC(), Tactics: []string{"command-and-control"}})
+	if err != nil || in == nil {
+		t.Fatalf("incident: %v", err)
+	}
+	score0 := in.Score
+	get := func() map[string]any {
+		_, d := admin.do("GET", "/api/v1/tenants/acme/incidents/"+in.ID, nil)
+		return d["incident"].(map[string]any)
+	}
+
+	ssh := scanner.Service{Port: 22, Proto: "tcp", Name: "ssh", Product: "OpenSSH", Version: "7.4", CPEs: []string{"cpe:2.3:a:openbsd:openssh:7.4"}}
+	id := strings.Repeat("1", 32)
+	postScan(t, e, tok, scanResult(id, false, scanner.Host{IP: "10.0.0.5", Hostname: "sw-core", Services: []scanner.Service{ssh}}))
+	waitScan(t, admin, id)
+	got := get()
+	hr, _ := got["host_risk"].([]any)
+	if len(hr) != 1 || got["score"].(float64) != float64(score0+20) {
+		t.Fatalf("after scan: score %v (was %d), host_risk %v", got["score"], score0, got["host_risk"])
+	}
+	h := hr[0].(map[string]any)
+	if h["kev"].([]any)[0] != "CVE-2021-41617" || h["critical"].(float64) != 1 || !strings.Contains(got["summary"].(string), "known-exploited CVE-2021-41617") {
+		t.Fatalf("host risk: %v / %s", h, got["summary"])
+	}
+
+	// fixing the known-exploited finding takes its 15 points away again
+	_, vd := admin.do("GET", "/api/v1/tenants/acme/vulnerabilities?status=open", nil)
+	for _, v := range vd["vulnerabilities"].([]any) {
+		m := v.(map[string]any)
+		if m["cve"] == "CVE-2021-41617" {
+			if code, _ := admin.do("PATCH", "/api/v1/tenants/acme/vulnerabilities/"+m["id"].(string), map[string]any{"status": "fixed"}); code != 200 {
+				t.Fatal("fix")
+			}
+		}
+	}
+	if got := get(); got["score"].(float64) != float64(score0+6) {
+		t.Fatalf("after fix: score %v, want %d", got["score"], score0+6)
 	}
 }

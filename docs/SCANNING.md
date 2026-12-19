@@ -66,6 +66,10 @@ The cloud looks up each CPE in a CVEDB-compatible API. The default is [Shodan's 
   - `LOGGED_CVE_LOOKUP=off` turns lookups off; findings from checks still work.
   - Demo mode uses built-in offline data.
 
+## Findings raise incident priority
+
+Findings feed incident scoring. An incident involving a host with a known-exploited CVE gains up to 20 points, as does one whose alerts target a CVE that is open on the host. Open incidents are re-scored whenever a scan finishes or a finding changes status, so a scan can move an existing incident up the queue. See [DETECTIONS.md](DETECTIONS.md#host-risk).
+
 ## Finding lifecycle
 
 - **New.** A finding gets a stable identity from host, check (or CVE), port and protocol. The first scan that sees it creates it, and its *first seen* is that scan's time.

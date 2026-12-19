@@ -208,7 +208,7 @@ func (s *Server) patchIncident(w http.ResponseWriter, r *http.Request, rc *reqCt
 		in.Timeline = append(in.Timeline, meta.TimelineEntry{At: now, Kind: "assign", Text: "assigned to " + firstNonEmpty(in.Assignee, "nobody"), Actor: actor})
 	}
 	if b.Severity != nil && *b.Severity >= 1 && *b.Severity <= 5 {
-		in.Severity = *b.Severity
+		in.Severity, in.SeverityOverride = *b.Severity, *b.Severity // scoring no longer changes it
 		in.Timeline = append(in.Timeline, meta.TimelineEntry{At: now, Kind: "severity", Text: "severity set to " + schema.SeverityName(in.Severity), Actor: actor})
 	}
 	if b.Title != nil && strings.TrimSpace(*b.Title) != "" {

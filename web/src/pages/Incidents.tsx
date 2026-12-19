@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, useApi, tenantPath, KILL_CHAIN, type Alert, type Incident, type Event } from '../lib/api';
+import { api, useApi, tenantPath, KILL_CHAIN, hostRiskPoints, type Alert, type Incident, type Event, type HostRisk } from '../lib/api';
 import { tacticLabel, TACTIC_SHORT } from '../lib/api';
 import { useSession } from '../lib/session';
 import { ago, stamp, sourceLabel, titleCase, duration, validTime, SEV_NAME } from '../lib/format';
@@ -15,14 +15,19 @@ export function IncidentList() {
   const { tenantName } = useSession();
   const [sp, setSp] = useSearchParams();
   const status = sp.get('status') ?? 'active';
+  const order = (sp.get('order') ?? 'score') as 'score' | 'recent';
   const statusQ = status === 'active' ? 'open,investigating,contained' : status;
   const { data, error, loading } = useApi<{ incidents: Incident[]; total: number }>(`/api/v1/tenants/${tenant}/incidents?status=${statusQ}&limit=300`, [], 30000);
   const nav = useNavigate();
   return (
     <div>
       <PageHead title="Incidents" sub="Related alerts grouped by the users, hosts and addresses they share."
-        actions={<Segmented label="Status" value={status} onChange={(v) => { const n = new URLSearchParams(sp); n.set('status', v); setSp(n); }}
-          options={[{ value: 'active', label: 'Active' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }]} />} />
+        actions={<div className="flex flex-wrap gap-2">
+          <Segmented label="Order" value={order} onChange={(v) => { const n = new URLSearchParams(sp); n.set('order', v); setSp(n); }}
+            options={[{ value: 'score', label: 'Highest score' }, { value: 'recent', label: 'Most recent' }]} />
+          <Segmented label="Status" value={status} onChange={(v) => { const n = new URLSearchParams(sp); n.set('status', v); setSp(n); }}
+            options={[{ value: 'active', label: 'Active' }, { value: 'resolved', label: 'Resolved' }, { value: 'false_positive', label: 'False positive' }, { value: 'all', label: 'All' }]} />
+        </div>} />
       <ErrorNote error={error} />
       <Loading loading={loading && !!data}>
         <Panel pad={false}>
@@ -30,7 +35,7 @@ export function IncidentList() {
             <div className="px-4"><Empty title={status === 'active' ? 'No active incidents' : 'No incidents with this status'}>When correlated alerts point to the same user, host or address, they appear here as one incident.</Empty></div>
           ) : (
             <ul>
-              {(data?.incidents ?? []).map((i) => (
+              {[...(data?.incidents ?? [])].sort((a, b) => order === 'score' ? b.score - a.score || +new Date(b.last_seen) - +new Date(a.last_seen) : 0).map((i) => (
                 <li key={i.id} className="border-b border-line/70 last:border-0">
                   <button onClick={() => nav(tenantPath(i.tenant_id, `/incidents/${i.id}`))} className="w-full flex gap-4 px-4 py-3 text-left hover:bg-console/60">
                     <SevStripe s={i.severity} />
@@ -39,7 +44,7 @@ export function IncidentList() {
                       <div className="text-[12px] text-ink-3 mt-0.5">#{i.number}</div>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="text-[14px] font-medium">{i.title}</div>
+                      <div className="text-[14px] font-medium">{i.title}{!!i.host_risk?.length && <span className="ml-2 align-[1px]"><RiskTag hr={i.host_risk} /></span>}</div>
                       <div className="text-[12.5px] text-ink-2 mt-0.5 line-clamp-1">{i.summary}</div>
                       <div className="flex flex-wrap gap-1.5 mt-1.5">
                         {(i.tactics ?? []).sort((a, b) => KILL_CHAIN.indexOf(a) - KILL_CHAIN.indexOf(b)).map((t) => (
@@ -136,7 +141,8 @@ export function IncidentDetail() {
           <p className="text-ink-2 text-[13.5px] mt-1 max-w-[100ch]">{inc.summary}</p>
         </div>
         <div className="flex items-stretch gap-0 bg-deck border border-line rounded-md divide-x divide-line">
-          <div className="px-4 py-2.5"><div className="text-[12.5px] text-ink-2">Score</div><div className="text-[26px] font-semibold leading-tight">{inc.score}</div></div>
+          <div className="px-4 py-2.5"><div className="text-[12.5px] text-ink-2">Score</div><div className="text-[26px] font-semibold leading-tight">{inc.score}</div>
+            {hostRiskPoints(inc.host_risk) > 0 && <div className="text-[12px] text-sev-high">+{hostRiskPoints(inc.host_risk)} host risk</div>}</div>
           <div className="px-4 py-2.5"><div className="text-[12.5px] text-ink-2">Alerts</div><div className="text-[26px] font-semibold leading-tight">{inc.alert_ids.length}</div></div>
           <div className="px-4 py-2.5"><div className="text-[12.5px] text-ink-2">Time to acknowledge</div><div className="text-[26px] font-semibold leading-tight">{acked ? (mtta > 0 ? duration(mtta) : '<1m') : 'Pending'}</div></div>
         </div>
@@ -228,6 +234,7 @@ export function IncidentDetail() {
         </div>
 
         <div className="flex flex-col gap-4 min-w-0">
+          {!!inc.host_risk?.length && <HostRiskPanel hr={inc.host_risk} tenant={inc.tenant_id} />}
           <Panel title="Involved entities"><EntityChips entities={inc.entities} tenant={inc.tenant_id} /></Panel>
           <Panel title="Seen by">
             <ul className="flex flex-wrap gap-1.5">{(inc.sources ?? []).filter((s) => s !== 'rule').map((s) => <li key={s} className="rounded bg-console px-2 py-[2px] text-[12.5px]">{sourceLabel(s)}</li>)}</ul>
@@ -255,5 +262,44 @@ export function IncidentDetail() {
         </div>
       </div>
     </div>
+  );
+}
+
+export function RiskTag({ hr }: { hr: HostRisk[] }) {
+  const targeted = hr.some((h) => h.targeted?.length);
+  const kev = hr.some((h) => h.kev?.length);
+  const strong = targeted || kev;
+  return (
+    <span title={targeted ? 'The attack targets a vulnerability that is open on the host' : kev ? 'A host in this incident has a known-exploited vulnerability' : 'A host in this incident has open critical or high vulnerabilities'}
+      className={cx('inline-flex items-center rounded border px-1.5 py-[1px] text-[11.5px] font-normal whitespace-nowrap',
+        strong ? 'text-sev-critical border-sev-critical/50' : 'text-sev-high border-sev-high/50')}>
+      {targeted ? 'Targets an open CVE' : kev ? 'Known-exploited host' : 'Vulnerable host'}
+    </span>
+  );
+}
+
+function HostRiskPanel({ hr, tenant }: { hr: HostRisk[]; tenant: string }) {
+  return (
+    <Panel title="Vulnerable hosts" aside={<span title="Added to the incident score">+{hostRiskPoints(hr)} score</span>}>
+      <p className="text-[12.5px] text-ink-2 mb-2">Open findings on hosts in this incident. Attacks on vulnerable systems are more likely to succeed, so the incident ranks higher.</p>
+      <ul className="flex flex-col gap-3">
+        {hr.map((h) => (
+          <li key={(h.ip ?? '') + (h.host ?? '')} className="text-[13px]">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="min-w-0 truncate">{h.host || h.ip}{h.host && h.ip && <span className="ml-1.5 font-mono text-[12px] text-ink-3">{h.ip}</span>}</span>
+              <Link className="text-[12.5px] text-sky hover:underline whitespace-nowrap" to={tenantPath(tenant, `/vulnerabilities?asset=${encodeURIComponent(h.ip || h.host || '')}`)}>Findings</Link>
+            </div>
+            {!!h.targeted?.length && <div className="text-[12.5px] text-sev-critical mt-1">The attack targets {h.targeted.join(', ')}, open on this host.</div>}
+            <div className="flex flex-wrap gap-1.5 mt-1">
+              {(h.kev ?? []).map((c) => <span key={c} className="rounded border border-sev-critical/50 text-sev-critical px-1.5 py-[1px] text-[11.5px] font-mono">{c}</span>)}
+              {h.critical > 0 && <span className="rounded bg-console px-1.5 py-[1px] text-[11.5px]">{h.critical} critical</span>}
+              {h.high > 0 && <span className="rounded bg-console px-1.5 py-[1px] text-[11.5px]">{h.high} high</span>}
+              {(h.exposed ?? []).slice(0, 2).map((e) => <span key={e} className="rounded bg-console px-1.5 py-[1px] text-[11.5px]">{e}</span>)}
+            </div>
+            {!!h.accepted && <div className="text-[12px] text-ink-3 mt-1">{h.accepted} of these {h.accepted === 1 ? 'is an accepted risk' : 'are accepted risks'}; worth revisiting while this incident is open.</div>}
+          </li>
+        ))}
+      </ul>
+    </Panel>
   );
 }

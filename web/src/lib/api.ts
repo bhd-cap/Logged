@@ -196,7 +196,26 @@ export interface Incident {
   resolution?: string;
   comments?: { id: string; author: string; text: string; at: string }[];
   timeline?: TimelineEntry[];
+  base_severity?: number;
+  severity_override?: number;
+  host_risk?: HostRisk[];
+  cves?: string[];
 }
+
+/** Known vulnerabilities on a host involved in an incident (adds to the score). */
+export interface HostRisk {
+  ip?: string;
+  host?: string;
+  kev?: string[];
+  targeted?: string[];
+  critical: number;
+  high: number;
+  exposed?: string[];
+  accepted?: number;
+  points: number;
+}
+
+export const hostRiskPoints = (hr?: HostRisk[]) => Math.min(20, (hr ?? []).reduce((n, h) => n + h.points, 0));
 
 export interface Series {
   name: string;

@@ -269,30 +269,55 @@ type TimelineEntry struct {
 
 // Incident groups correlated alerts sharing entities (the XDR "story").
 type Incident struct {
-	ID          string              `json:"id"`
-	TenantID    string              `json:"tenant_id"`
-	Number      int                 `json:"number"`
-	Title       string              `json:"title"`
-	Summary     string              `json:"summary,omitempty"`
-	Severity    uint8               `json:"severity"`
-	Score       int                 `json:"score"`
-	Status      string              `json:"status"`
-	Assignee    string              `json:"assignee,omitempty"`
-	AlertIDs    []string            `json:"alert_ids"`
-	Entities    map[string][]string `json:"entities,omitempty"`
-	Tactics     []string            `json:"tactics,omitempty"`
-	Techniques  []string            `json:"techniques,omitempty"`
-	Sources     []string            `json:"sources,omitempty"`
-	FirstSeen   time.Time           `json:"first_seen"`
-	LastSeen    time.Time           `json:"last_seen"`
-	CreatedAt   time.Time           `json:"created_at"`
-	UpdatedAt   time.Time           `json:"updated_at"`
-	AckedAt     time.Time           `json:"acked_at,omitzero"`
-	ResolvedAt  time.Time           `json:"resolved_at,omitzero"`
-	Resolution  string              `json:"resolution,omitempty"`
-	Comments    []Comment           `json:"comments,omitempty"`
-	Timeline    []TimelineEntry     `json:"timeline,omitempty"`
-	ExternalRef map[string]string   `json:"external_ref,omitempty"` // ticket ids in PSA/ITSM
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+	Number   int    `json:"number"`
+	Title    string `json:"title"`
+	Summary  string `json:"summary,omitempty"`
+	Severity uint8  `json:"severity"`
+	// BaseSeverity is the highest severity its alerts reported; Severity is that,
+	// raised by the score, unless an analyst set SeverityOverride.
+	BaseSeverity     uint8               `json:"base_severity,omitempty"`
+	SeverityOverride uint8               `json:"severity_override,omitempty"`
+	Score            int                 `json:"score"`
+	Status           string              `json:"status"`
+	Assignee         string              `json:"assignee,omitempty"`
+	AlertIDs         []string            `json:"alert_ids"`
+	Entities         map[string][]string `json:"entities,omitempty"`
+	Tactics          []string            `json:"tactics,omitempty"`
+	Techniques       []string            `json:"techniques,omitempty"`
+	Sources          []string            `json:"sources,omitempty"`
+	FirstSeen        time.Time           `json:"first_seen"`
+	LastSeen         time.Time           `json:"last_seen"`
+	CreatedAt        time.Time           `json:"created_at"`
+	UpdatedAt        time.Time           `json:"updated_at"`
+	AckedAt          time.Time           `json:"acked_at,omitzero"`
+	ResolvedAt       time.Time           `json:"resolved_at,omitzero"`
+	Resolution       string              `json:"resolution,omitempty"`
+	Comments         []Comment           `json:"comments,omitempty"`
+	Timeline         []TimelineEntry     `json:"timeline,omitempty"`
+	ExternalRef      map[string]string   `json:"external_ref,omitempty"` // ticket ids in PSA/ITSM
+	// HostRisk lists involved hosts with known vulnerabilities; it adds up to
+	// 20 points to Score so attacks on exposed, unpatched systems rank first.
+	HostRisk []HostRisk `json:"host_risk,omitempty"`
+	// CVEs named by its alerts (exploit signatures, vendor detections).
+	CVEs []string `json:"cves,omitempty"`
+}
+
+// HostRisk is the vulnerability picture of one host involved in an incident
+// (open and accepted findings; fixed ones don't count).
+type HostRisk struct {
+	IP   string   `json:"ip,omitempty"`
+	Host string   `json:"host,omitempty"`
+	KEV  []string `json:"kev,omitempty"` // known-exploited CVEs, worst first (at most 5)
+	// Targeted: CVEs the incident's alerts name that are open on this host,
+	// i.e. the attack aims at a weakness this host is known to have.
+	Targeted []string `json:"targeted,omitempty"`
+	Critical int      `json:"critical"`
+	High     int      `json:"high"`
+	Exposed  []string `json:"exposed,omitempty"`  // internet-exposure findings
+	Accepted int      `json:"accepted,omitempty"` // how many of these are accepted risks
+	Points   int      `json:"points"`             // contribution to the incident score
 }
 
 // AuditEntry records user and system actions.

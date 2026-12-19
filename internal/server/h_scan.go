@@ -341,7 +341,23 @@ func (s *Server) processScan(ctx context.Context, c *meta.Collector, res *scanne
 	}
 
 	run.NewFindings, run.Status = len(newFindings), "complete"
-	return s.Meta.PutScan(ctx, run)
+	if err := s.Meta.PutScan(ctx, run); err != nil {
+		return err
+	}
+	s.refreshHostRisk(ctx, tenant)
+	return nil
+}
+
+// refreshHostRisk re-scores open incidents after a tenant's findings change.
+func (s *Server) refreshHostRisk(ctx context.Context, tenant string) {
+	if s.Corr == nil {
+		return
+	}
+	if n, err := s.Corr.RefreshHostRisk(ctx, tenant); err != nil {
+		slog.Warn("host risk refresh failed", "tenant", tenant, "err", err)
+	} else if n > 0 {
+		slog.Info("incidents re-scored for host risk", "tenant", tenant, "incidents", n)
+	}
 }
 
 // GET /tenants/{tenant}/scans
@@ -398,6 +414,7 @@ func (s *Server) patchVuln(w http.ResponseWriter, r *http.Request, rc *reqCtx) e
 		return err
 	}
 	s.audit(r, rc, v.TenantID, "update", "vulnerability", v.ID, b.Status+": "+firstNonEmpty(v.CVE, v.Check, v.Title))
+	s.refreshHostRisk(r.Context(), v.TenantID)
 	writeJSON(w, 200, map[string]any{"vulnerability": v})
 	return nil
 }

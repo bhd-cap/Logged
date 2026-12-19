@@ -126,3 +126,35 @@ The API equivalents:
   - more independent sources (firewall plus EDR plus identity counts more than three firewall alerts);
   - further progress along the kill chain.
 - Analysts see this in the incident's **story** view: kill-chain progression, every alert in time order, entities, and which sources saw it.
+
+### Score and severity
+
+| Part | Points |
+|---|---|
+| Highest alert severity | info 10, low 25, medium 45, high 65, critical 85 |
+| ATT&CK tactics beyond the first | +5 each, up to +15 |
+| Independent sources beyond the first | +4 each, up to +10 |
+| Alerts beyond the second | +1 each, up to +5 |
+| First and last tactic at least four kill-chain stages apart | +5 |
+| Host risk (below) | up to +20 |
+
+The score is capped at 100. An incident's severity is the highest its alerts reported, raised to high at a score of 65 and to critical at 85. If the risk goes away (a vulnerability is fixed), the severity comes back down. When an analyst sets the severity by hand, scoring never changes it again.
+
+### Host risk
+
+Every IP address and host in an incident is looked up in the client's findings. That covers the [network scanner](SCANNING.md) and imported scanners, and includes open and accepted findings but not fixed ones. Host names are matched case-insensitively, by full or short name.
+
+| What the host has | Points |
+|---|---|
+| A CVE that the incident's own alerts name (for example, an IDS signature for CVE-2021-44228 against a host with CVE-2021-44228 open) | 20: the attack aims at a weakness the host has |
+| A known-exploited (CISA KEV) CVE | 15 |
+| A critical finding | 6 |
+| A high finding | 3 |
+| A management or database service exposed to the internet | 4 |
+
+These add up to 20 per host and 20 per incident.
+
+- The incident shows a **Vulnerable hosts** panel listing the hosts, their known-exploited CVEs and counts, with links to their findings. Its summary names the worst host, and the timeline records each change in host risk.
+- Open incidents are re-scored whenever a scan finishes, findings are imported, or a finding is accepted, fixed or reopened. An incident can therefore move up the queue after the fact, when a scan discovers that the host under attack is vulnerable.
+- Accepted risks still count: an attack on a host with an accepted known-exploited CVE is exactly when that acceptance needs revisiting. The panel shows how many of the findings were accepted.
+- The fleet **Incident queue** and the Incidents page list incidents highest score first. The Incidents page can switch to most recent.

@@ -40,13 +40,15 @@ type Correlator struct {
 	MinIncidentSeverity uint8
 	// Notify receives notices (may be nil). Must not block for long.
 	Notify func(Notice)
+	// Risk adds host vulnerability context to incident scores (nil = off).
+	Risk *RiskIndex
 
 	mu sync.Mutex // serializes correlation so concurrent alerts don't open duplicate incidents
 }
 
 // New returns a correlator with defaults.
 func New(m *meta.Meta) *Correlator {
-	return &Correlator{Meta: m, Window: 24 * time.Hour, MinIncidentSeverity: schema.SevHigh}
+	return &Correlator{Meta: m, Window: 24 * time.Hour, MinIncidentSeverity: schema.SevHigh, Risk: NewRiskIndex(m)}
 }
 
 // Kill-chain order of ATT&CK tactics (for progression scoring and the UI).
@@ -100,9 +102,8 @@ func (c *Correlator) Handle(ctx context.Context, d detect.Detection) (*meta.Aler
 			if a.IncidentID != "" {
 				if in, err := c.Meta.GetIncident(ctx, meta.TenantScope(a.TenantID), a.IncidentID); err == nil {
 					in.LastSeen = maxTime(in.LastSeen, now)
-					if a.Severity > in.Severity {
-						prev := in.Severity
-						in.Severity = a.Severity
+					if prev := baseSeverity(in); a.Severity > prev {
+						in.BaseSeverity = a.Severity
 						rescore(in, []*meta.Alert{a}, prev)
 					}
 					_ = c.Meta.PutIncident(ctx, in)
@@ -222,7 +223,7 @@ func (c *Correlator) correlate(ctx context.Context, a *meta.Alert, now time.Time
 			}
 		}
 		if best != nil {
-			c.attach(best, []*meta.Alert{a}, now)
+			c.attach(ctx, best, []*meta.Alert{a}, now)
 			if err := c.saveIncident(ctx, best, []*meta.Alert{a}); err != nil {
 				return nil, false, err
 			}
@@ -256,15 +257,24 @@ func (c *Correlator) correlate(ctx context.Context, a *meta.Alert, now time.Time
 	}
 	in := &meta.Incident{TenantID: a.TenantID, Status: meta.IncidentOpen, FirstSeen: a.FirstSeen, LastSeen: now, Entities: map[string][]string{}}
 	all := append([]*meta.Alert{a}, group...)
-	c.attach(in, all, now)
+	c.attach(ctx, in, all, now)
 	if err := c.saveIncident(ctx, in, all); err != nil {
 		return nil, false, err
 	}
 	return in, true, nil
 }
 
-func (c *Correlator) attach(in *meta.Incident, alerts []*meta.Alert, now time.Time) {
-	prevSev := in.Severity
+// baseSeverity is the highest alert severity (incidents stored before
+// BaseSeverity existed inherit their severity once).
+func baseSeverity(in *meta.Incident) uint8 {
+	if in.BaseSeverity == 0 {
+		in.BaseSeverity = in.Severity
+	}
+	return in.BaseSeverity
+}
+
+func (c *Correlator) attach(ctx context.Context, in *meta.Incident, alerts []*meta.Alert, now time.Time) {
+	prevSev := baseSeverity(in)
 	for _, a := range alerts {
 		in.AlertIDs = appendUniq(in.AlertIDs, a.ID)
 		mergeEntities(in.Entities, a.Entities)
@@ -282,8 +292,17 @@ func (c *Correlator) attach(in *meta.Incident, alerts []*meta.Alert, now time.Ti
 			in.Sources = appendUniq(in.Sources, st)
 		}
 		in.Sources = appendUniq(in.Sources, src)
-		if a.Severity > in.Severity {
-			in.Severity = a.Severity
+		texts := []string{a.Title, a.RuleName, a.Description}
+		if a.Sample != nil {
+			texts = append(texts, a.Sample.Signature, a.Sample.Message)
+		}
+		for _, id := range CVEsIn(texts...) {
+			if len(in.CVEs) < 20 {
+				in.CVEs = appendUniq(in.CVEs, id)
+			}
+		}
+		if a.Severity > in.BaseSeverity {
+			in.BaseSeverity = a.Severity
 		}
 		if a.FirstSeen.Before(in.FirstSeen) || in.FirstSeen.IsZero() {
 			in.FirstSeen = a.FirstSeen
@@ -291,16 +310,27 @@ func (c *Correlator) attach(in *meta.Incident, alerts []*meta.Alert, now time.Ti
 		in.Timeline = append(in.Timeline, meta.TimelineEntry{At: now, Kind: "alert", Text: fmt.Sprintf("[%s] %s", schema.SeverityName(a.Severity), a.Title)})
 	}
 	in.LastSeen = maxTime(in.LastSeen, now)
+	if c.Risk != nil {
+		if hr, err := c.Risk.For(ctx, in.TenantID, in.Entities, in.CVEs); err == nil {
+			if riskPoints(hr) > riskPoints(in.HostRisk) {
+				in.Timeline = append(in.Timeline, meta.TimelineEntry{At: now, Kind: "risk",
+					Text: fmt.Sprintf("%s Score %+d from host risk.", riskSentence(hr), riskPoints(hr)-riskPoints(in.HostRisk))})
+			}
+			in.HostRisk = hr
+		}
+	}
 	if len(in.Timeline) > 500 {
 		in.Timeline = in.Timeline[len(in.Timeline)-500:]
 	}
 	rescore(in, alerts, prevSev)
 }
 
-// rescore computes the 0-100 incident score and the title. The title follows
-// the most severe alert and only changes when severity rises above prevSev.
+// rescore computes the 0-100 incident score, the severity and the title. The
+// score starts from what the alerts reported (never from a severity the score
+// itself raised, which would ratchet upwards on every rescore). The title
+// follows the most severe alert and only changes when it rises above prevSev.
 func rescore(in *meta.Incident, alerts []*meta.Alert, prevSev uint8) {
-	base := map[uint8]int{1: 10, 2: 25, 3: 45, 4: 65, 5: 85}[in.Severity]
+	base := map[uint8]int{1: 10, 2: 25, 3: 45, 4: 65, 5: 85}[max(baseSeverity(in), 1)]
 	score := base
 	if n := len(in.Tactics); n > 1 {
 		score += min(15, (n-1)*5)
@@ -320,13 +350,19 @@ func rescore(in *meta.Incident, alerts []*meta.Alert, prevSev uint8) {
 	if hi-lo >= 4 { // spans several kill-chain stages
 		score += 5
 	}
+	score += riskPoints(in.HostRisk) // the target is known to be vulnerable
 	in.Score = min(100, score)
+	sev := in.BaseSeverity
 	switch {
-	case in.Score >= 85 && in.Severity < schema.SevCritical:
-		in.Severity = schema.SevCritical
-	case in.Score >= 65 && in.Severity < schema.SevHigh:
-		in.Severity = schema.SevHigh
+	case in.Score >= 85:
+		sev = max(sev, schema.SevCritical)
+	case in.Score >= 65:
+		sev = max(sev, schema.SevHigh)
 	}
+	if in.SeverityOverride != 0 {
+		sev = in.SeverityOverride // an analyst's call stands
+	}
+	in.Severity = sev
 	// Title: most severe alert + primary entity.
 	var top *meta.Alert
 	for _, a := range alerts {
@@ -390,6 +426,9 @@ func summarize(in *meta.Incident) string {
 	}
 	if len(parts) > 0 {
 		s += " " + strings.Join(parts, ". ") + "."
+	}
+	if r := riskSentence(in.HostRisk); r != "" {
+		s += " " + r
 	}
 	return s
 }

@@ -16,12 +16,12 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 | Entra sign-in for staff and clients, RBAC, API keys, audit log | Done |
 | OneVision summary API and the SIEM & NDR tab in OneVision | Done |
 | Vulnerability findings: data model, import API, shown alongside hosts and incidents | Done |
+| Host risk in incident scoring: vulnerable, known-exploited and directly targeted hosts raise an incident's priority, with the reason shown | Done |
 | Network vulnerability scanning from the collector: discovery, service identification, safe checks, CVE matching (CVSS/EPSS/KEV), asset inventory, finding lifecycle, optional Nuclei ([SCANNING.md](SCANNING.md)) | Done |
 
 ## Next
 
 1. **Vulnerability scanning, next steps.**
-   - Feed host risk into incident scoring: an alert on a host with an open known-exploited CVE ranks higher, and the incident says so.
    - Authenticated checks: Windows patch level over WinRM, Linux package versions over SSH. Distribution-aware version matching removes most backport false positives.
    - SMB checks (SMBv1, signing not required) and more service fingerprints, such as Fortinet, SonicWall, VMware ESXi and printers.
    - Import adapters for NinjaOne patch data, Defender Vulnerability Management (Graph) and Tenable/Qualys exports, for hosts the scanner can't reach.

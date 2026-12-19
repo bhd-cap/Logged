@@ -6,6 +6,7 @@ import { ago, compact, SEV_NAME, rangeLabel } from '../lib/format';
 import { PageHead } from '../components/Shell';
 import { Panel, Sev, Status, Loading, ErrorNote, SevStripe, cx } from '../components/ui';
 import { Lane, StackedColumns, entityPalette, foldTop } from '../components/charts';
+import { RiskTag } from './Incidents';
 
 interface FleetRow {
   ID: string; Name: string; Status: string; Tier: string; Events: number; Sources: number; EPS: number; LastEvent?: string;
@@ -145,7 +146,7 @@ export default function Fleet() {
             </div>
           </Panel>
 
-          <Panel title="Incident queue" aside={<span>{tot?.open_incidents ?? 0} open</span>}>
+          <Panel title="Incident queue" aside={<span title="Highest score first; the score includes how vulnerable the hosts involved are">{tot?.open_incidents ?? 0} open, by score</span>}>
             <ul className="flex flex-col">
               {(data?.recent_incidents ?? []).map((i) => (
                 <li key={i.id} className="border-b border-line/70 last:border-0">
@@ -156,7 +157,11 @@ export default function Fleet() {
                         <Sev s={i.severity} /><span>#{i.number}</span><span className="truncate">{names.get(i.tenant_id) ?? i.tenant_id}</span>
                         <span className="ml-auto whitespace-nowrap">{ago(i.last_seen)}</span>
                       </div>
-                      <div className="text-[13.5px] mt-0.5 line-clamp-2">{i.title}</div>
+                      <div className="text-[13.5px] mt-0.5 line-clamp-2">{i.title}{!!i.host_risk?.length && <span className="ml-2 align-[1px]"><RiskTag hr={i.host_risk} /></span>}</div>
+                    </div>
+                    <div className="w-9 shrink-0 text-right pt-0.5" title="Incident score">
+                      <div className="text-[17px] font-semibold leading-none tnum">{i.score}</div>
+                      <div className="text-[11px] text-ink-3 mt-0.5">score</div>
                     </div>
                   </Link>
                 </li>
