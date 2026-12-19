@@ -310,11 +310,17 @@ type HTTPError struct {
 func (e *HTTPError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Body) }
 
 func doJSON(ctx context.Context, hc *http.Client, method, url string, hdr map[string]string, body any, out any) error {
+	_, err := doJSONH(ctx, hc, method, url, hdr, body, out)
+	return err
+}
+
+// doJSONH is doJSON that also returns the response headers (Link paging).
+func doJSONH(ctx context.Context, hc *http.Client, method, url string, hdr map[string]string, body any, out any) (http.Header, error) {
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		rdr = bytes.NewReader(b)
 	}
@@ -327,7 +333,7 @@ func doJSON(ctx context.Context, hc *http.Client, method, url string, hdr map[st
 		}
 		req, err := http.NewRequestWithContext(ctx, method, url, rdr)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		req.Header.Set("Accept", "application/json")
 		if body != nil {
@@ -346,7 +352,7 @@ func doJSON(ctx context.Context, hc *http.Client, method, url string, hdr map[st
 		b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		resp.Body.Close()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if resp.StatusCode == 429 || resp.StatusCode >= 500 {
 			lastErr = &HTTPError{resp.StatusCode, truncate(string(b), 300)}
@@ -359,21 +365,21 @@ func doJSON(ctx context.Context, hc *http.Client, method, url string, hdr map[st
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				return ctx.Err()
+				return nil, ctx.Err()
 			}
 			continue
 		}
 		if resp.StatusCode >= 300 {
-			return &HTTPError{resp.StatusCode, truncate(string(b), 300)}
+			return resp.Header, &HTTPError{resp.StatusCode, truncate(string(b), 300)}
 		}
 		if out == nil || len(b) == 0 {
-			return nil
+			return resp.Header, nil
 		}
 		dec := json.NewDecoder(bytes.NewReader(b))
 		dec.UseNumber()
-		return dec.Decode(out)
+		return resp.Header, dec.Decode(out)
 	}
-	return lastErr
+	return nil, lastErr
 }
 
 func truncate(s string, n int) string {

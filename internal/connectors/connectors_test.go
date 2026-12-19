@@ -293,7 +293,7 @@ func TestHarmonySkipsBulkAndRoutesScopes(t *testing.T) {
 }
 
 func TestRegistryHasAllConnectors(t *testing.T) {
-	want := []string{"sentinelone", "huntress", "ninjaone", "harmony_email", "entra_id", "zabbix", "generic_http"}
+	want := []string{"sentinelone", "huntress", "ninjaone", "harmony_email", "entra_id", "zabbix", "generic_http", "crowdstrike", "cloudflare", "duo", "google_workspace", "okta"}
 	for _, w := range want {
 		if _, ok := Lookup(w); !ok {
 			t.Errorf("missing connector %s", w)

@@ -41,8 +41,47 @@ function AddCollector({ tenant, onClose, onDone }: { tenant: string; onClose: ()
   );
 }
 
+const CATEGORY: [string, string][] = [
+  ['identity', 'Identity and sign-in'], ['edr', 'Endpoint detection'], ['mdr', 'Managed detection'], ['email', 'Email security'],
+  ['cloud', 'Cloud and network'], ['rmm', 'IT management'], ['monitoring', 'Monitoring'], ['generic', 'Anything else'],
+];
+
+/** Step one: pick a source from the catalog, grouped by what it watches. */
+function ConnectorCatalog({ types, onPick }: { types: ConnType[]; onPick: (t: ConnType) => void }) {
+  const [q, setQ] = useState('');
+  const match = (t: ConnType) => !q || `${t.name} ${t.vendor} ${t.description}`.toLowerCase().includes(q.toLowerCase());
+  const known = new Set(CATEGORY.map(([k]) => k));
+  const groups = [...CATEGORY, ...[...new Set(types.map((t) => t.category))].filter((c) => !known.has(c)).map((c) => [c, c] as [string, string])];
+  return (
+    <div className="flex flex-col gap-4">
+      <Input aria-label="Find a source" placeholder="Find a source, e.g. CrowdStrike" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      {groups.map(([cat, label]) => {
+        const list = types.filter((t) => t.category === cat && match(t));
+        if (!list.length) return null;
+        return (
+          <section key={cat}>
+            <h3 className="text-[13px] text-ink-2 mb-1.5">{label}</h3>
+            <ul className="grid sm:grid-cols-2 gap-2">
+              {list.map((t) => (
+                <li key={t.type}>
+                  <button onClick={() => onPick(t)} className="w-full h-full flex flex-col justify-start text-left rounded border border-line bg-deck hover:border-line-strong hover:bg-console px-3 py-2.5">
+                    <span className="flex items-baseline justify-between gap-2"><span className="text-[14px] font-medium">{t.name}</span>{t.multi_tenant && <span className="text-[11.5px] text-ink-3 whitespace-nowrap">Multi-client</span>}</span>
+                    <span title={t.description} className="text-[12.5px] text-ink-2 mt-0.5 line-clamp-2">{t.description}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+const orgWord = (l?: string) => (!l ? 'organization' : l === l.toUpperCase() ? l : l.toLowerCase());
+
 function ConnectorModal({ types, onClose, onDone, tenants }: { types: ConnType[]; onClose: () => void; onDone: () => void; tenants: { ID: string; Name: string }[] }) {
-  const [type, setType] = useState(types[0]?.type ?? '');
+  const [type, setType] = useState('');
   const spec = types.find((t) => t.type === type);
   const [scope, setScope] = useState<'provider' | 'tenant'>('provider');
   const [tenant, setTenant] = useState(tenants[0]?.ID ?? '');
@@ -65,23 +104,34 @@ function ConnectorModal({ types, onClose, onDone, tenants }: { types: ConnType[]
       onClose();
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
+  if (!spec) {
+    return (
+      <Modal open onClose={onClose} title="Connect a cloud source">
+        <ConnectorCatalog types={types} onPick={(t) => { setType(t.type); setVals({}); setScope(t.multi_tenant ? 'provider' : 'tenant'); }} />
+      </Modal>
+    );
+  }
   return (
-    <Modal open onClose={onClose} title="Connect a cloud source" footer={<Button kind="primary" disabled={busy} onClick={create}>{busy ? 'Connecting' : 'Connect'}</Button>}>
-      <Field label="Source"><Select value={type} onChange={(v) => { setType(v); setVals({}); }} options={types.map((t) => ({ value: t.type, label: t.name }))} /></Field>
-      {spec && <p className="text-[13px] text-ink-2">{spec.description}</p>}
-      {spec?.permissions && <p className="text-[12.5px] text-ink-3">Needs: {spec.permissions.join('; ')}</p>}
-      {spec?.multi_tenant && (
-        <Field label="Covers" hint={scope === 'provider' ? `One BlackHawk credential for many clients. You'll map each ${spec.org_label?.toLowerCase() ?? 'organization'} to a client after the first sync.` : undefined}>
-          <Segmented label="Connector scope" value={scope} onChange={setScope} options={[{ value: 'provider', label: 'All BlackHawk clients' }, { value: 'tenant', label: 'One client' }]} />
+    <Modal open onClose={onClose} title={`Connect ${spec.name}`} footer={<>
+      <Button kind="quiet" onClick={() => setType('')}>Back to sources</Button>
+      <Button kind="primary" disabled={busy} onClick={create}>{busy ? 'Connecting' : 'Connect'}</Button>
+    </>}>
+      <p className="text-[13px] text-ink-2">{spec.description}</p>
+      {spec.permissions && <p className="text-[12.5px] text-ink-3">Needs: {spec.permissions.join('; ')}</p>}
+      {spec.multi_tenant && (
+        <Field label="Covers" hint={scope === 'provider' ? `One BlackHawk credential for many clients. You'll map each ${orgWord(spec.org_label)} to a client after the first sync.` : undefined}>
+          <div><Segmented label="Connector scope" value={scope} onChange={setScope} options={[{ value: 'provider', label: 'All BlackHawk clients' }, { value: 'tenant', label: 'One client' }]} /></div>
         </Field>
       )}
-      {(scope === 'tenant' || !spec?.multi_tenant) && (
+      {(scope === 'tenant' || !spec.multi_tenant) && (
         <Field label="Client"><Select value={tenant} onChange={setTenant} options={tenants.map((t) => ({ value: t.ID, label: t.Name }))} /></Field>
       )}
-      <Field label="Name"><Input value={vals.__name ?? ''} placeholder={spec?.name} onChange={(e) => setVals({ ...vals, __name: e.target.value })} /></Field>
-      {spec?.fields.map((f) => (
+      <Field label="Name"><Input value={vals.__name ?? ''} placeholder={spec.name} onChange={(e) => setVals({ ...vals, __name: e.target.value })} /></Field>
+      {spec.fields.map((f) => (
         <Field key={f.key} label={f.label + (f.required ? '' : ' (optional)')} hint={f.help}>
-          <Input type={f.secret ? 'password' : 'text'} autoComplete="off" placeholder={f.default} value={vals[f.key] ?? ''} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} />
+          {f.key === 'service_account'
+            ? <Textarea rows={4} className="font-mono" placeholder="Paste the JSON key file" value={vals[f.key] ?? ''} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} />
+            : <Input type={f.secret ? 'password' : 'text'} autoComplete="off" placeholder={f.default} value={vals[f.key] ?? ''} onChange={(e) => setVals({ ...vals, [f.key]: e.target.value })} />}
         </Field>
       ))}
     </Modal>
