@@ -140,7 +140,10 @@ func TestThreatIntelFeeds(t *testing.T) {
 	if code, d = admin.do("PUT", "/api/v1/intel/feeds/feodo", map[string]any{"enabled": true, "mode": "auto", "tenant_ids": []string{"globex"}}); code != 200 {
 		t.Fatalf("enable feodo: %d %v", code, d)
 	}
-	waitFor(t, "feodo's first pull", func() bool { sc := e.s.Engine.Intel().Scopes("ip", "192.0.2.50"); return len(sc) == 1 && sc[0] == "globex" })
+	waitFor(t, "feodo's first pull", func() bool {
+		sc := e.s.Engine.Intel().Scopes("ip", "192.0.2.50")
+		return len(sc) == 1 && sc[0] == "globex"
+	})
 	if code, _ := admin.do("PUT", "/api/v1/intel/feeds/feodo", map[string]any{"tenant_ids": []string{"nope"}}); code != 400 {
 		t.Fatalf("unknown client accepted: %d", code)
 	}

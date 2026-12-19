@@ -63,8 +63,12 @@ func FeedItems(_ context.Context, f intelfeed.Feed, _ string) ([]intelfeed.Item,
 		add("Havoc", 7, mixed, 4, 72)
 		add("Unattributed malware", 6, mixed, 3, 72)
 	case "urlhaus":
-		bin := func() (string, string) { return "url", fmt.Sprintf("http://%s/bins/%s.%s", ip(), words[r.IntN(5)], []string{"arm7", "mips", "x86"}[r.IntN(3)]) }
-		web := func() (string, string) { return "url", "https://" + domain() + "/" + words[r.IntN(len(words))] + ".zip" }
+		bin := func() (string, string) {
+			return "url", fmt.Sprintf("http://%s/bins/%s.%s", ip(), words[r.IntN(5)], []string{"arm7", "mips", "x86"}[r.IntN(3)])
+		}
+		web := func() (string, string) {
+			return "url", "https://" + domain() + "/" + words[r.IntN(len(words))] + ".zip"
+		}
 		add("Mozi", 34, bin, 4, 72)
 		add("Mirai", 21, bin, 4, 72)
 		add("AgentTesla", 8, web, 4, 72)

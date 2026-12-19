@@ -90,4 +90,4 @@ It runs every 5 minutes with a checkpoint, so nothing is missed across restarts.
 
 ## Break-glass
 
-Keep one local admin with `LOGGED_LOCAL_LOGIN=true` until Entra sign-in has been tested. Then either set it to `false`, or keep a single vaulted break-glass account and review the audit log for its use. Local sign-in is rate-limited and uses bcrypt.
+Keep one local admin with `LOGGED_LOCAL_LOGIN=true` until Entra sign-in has been tested. Then either set it to `false`, or keep a single vaulted break-glass account and review the audit log for its use. Local sign-in is rate-limited and uses bcrypt, and accounts that accepted an invitation also need an authenticator code. Leave local sign-in on if some clients' users sign in with a Logged password (see [USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md)).

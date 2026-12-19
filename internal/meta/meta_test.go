@@ -43,8 +43,14 @@ func conformance(t *testing.T, m *Meta) {
 	if got, err := m.UserByEmail(ctx, "analyst@blackhawk.example"); err != nil || got.ID != u.ID {
 		t.Fatalf("user by email %v %v", got, err)
 	}
-	cu := &User{Email: "joe@acme.example", Role: RoleTenantViewer, TenantID: "acme", EntraOID: "oid-1"}
+	cu := &User{Email: "joe@acme.example", Role: RoleTenantViewer, TenantID: "acme", EntraOID: "oid-1", InviteHash: "ih-1"}
 	_ = m.PutUser(ctx, cu)
+	if got, err := m.UserByInviteHash(ctx, "ih-1"); err != nil || got.ID != cu.ID {
+		t.Fatalf("user by invite hash %v %v", got, err)
+	}
+	if _, err := m.UserByInviteHash(ctx, "nope"); err == nil {
+		t.Fatal("unknown invite hash found a user")
+	}
 	if users, _ := m.ListUsers(ctx, TenantScope("acme")); len(users) != 1 {
 		t.Fatalf("acme users %v", users)
 	}

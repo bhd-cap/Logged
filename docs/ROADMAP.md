@@ -12,8 +12,10 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 | NDR: Zeek/Suricata sensor, beaconing, exfiltration, DNS tunnelling, scanning, lateral movement | Done |
 | Identity: Entra sign-ins and audits, brute force, spray, MFA fatigue, impossible travel, privilege changes | Done |
 | Correlation into incidents with kill-chain scoring | Done |
-| Connectors: SentinelOne, Huntress, NinjaOne, Harmony Email, Entra/Defender, Zabbix, generic REST | Done |
+| Connectors: SentinelOne, CrowdStrike, Huntress, NinjaOne, Harmony Email, Entra/Defender, Okta, Duo, Google Workspace, Cloudflare, Zabbix, generic REST | Done |
 | Entra sign-in for staff and clients, RBAC, API keys, audit log | Done |
+| Email invitations (SMTP or Microsoft 365 Graph), local accounts with authenticator-app MFA ([USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md)) | Done |
+| Threat-intel feeds with a top-threats review, apply to all or chosen clients, automatic apply per feed or per threat ([THREAT_INTEL.md](THREAT_INTEL.md)) | Done |
 | OneVision summary API and the SIEM & NDR tab in OneVision | Done |
 | Vulnerability findings: data model, import API, shown alongside hosts and incidents | Done |
 | Host risk in incident scoring: vulnerable, known-exploited and directly targeted hosts raise an incident's priority, with the reason shown | Done |
@@ -34,12 +36,12 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 
    Each action needs analyst approval and is written to the audit log.
 3. **Case management and ticketing.** Two-way sync of incidents with the service desk (Vivantio, the same instance OneVision uses), SLA timers per client, and a monthly client report (PDF) from the OneVision summary data.
-4. **More sources.**
+4. **More sources and sign-in options.**
+   - Generic OpenID Connect sign-in (Google, Okta, Duo SSO, JumpCloud, Ping), mapped per client like Entra.
    - AWS CloudTrail/GuardDuty, Azure Activity, GCP audit (through the generic connector today; first-class parsers next);
-   - Okta and Google Workspace;
-   - Duo, Cisco Umbrella, Zscaler;
+   - Cisco Umbrella, Zscaler, Cloudflare Gateway and WAF through the API (Logpush works today);
    - Microsoft 365 unified audit log;
-   - Cloudflare Zero Trust.
+   - MISP and STIX/TAXII threat-intel feeds, and sharing BlackHawk's own indicators across clients.
 5. **UEBA baselines.** Per-user and per-host behaviour baselines (sign-in times, countries, peer group, data volume) with anomaly scoring, extending the exfiltration baseline that already exists to identity and endpoint activity.
 6. **Detection content.**
    - Import community Sigma rules with a field-mapping profile and backtesting before enabling them.

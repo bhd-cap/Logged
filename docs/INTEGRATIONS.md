@@ -51,8 +51,8 @@ Together they drive the network analytics: beaconing, DNS tunnelling, internal s
 
 Add connectors under **Data sources → Cloud connectors**. Credentials are encrypted at rest and are never returned by the API.
 
-- **Single-client** connectors (Entra ID, generic HTTP) are created for one client.
-- **Provider-level** connectors (SentinelOne, Huntress, NinjaOne, Harmony, Zabbix) use one MSP credential and map each vendor organisation, site or scope to a client. Organisations that are not yet mapped are listed on the connector so they can be assigned, and their events are held back rather than guessed.
+- **Single-client** connectors (Entra ID, Okta, Google Workspace, generic HTTP) are created for one client.
+- **Provider-level** connectors (SentinelOne, CrowdStrike, Huntress, NinjaOne, Harmony, Duo, Cloudflare, Zabbix) use one MSP credential and map each vendor organisation, site, CID or account to a client. Organisations that are not yet mapped are listed on the connector so they can be assigned, and their events are held back rather than guessed. These can also be created for a single client with that client's own credential.
 
 | Connector | Credentials | Collects | Interval |
 |---|---|---|---|
@@ -62,9 +62,14 @@ Add connectors under **Data sources → Cloud connectors**. Credentials are encr
 | **Check Point Harmony Email & Collaboration** | Infinity Portal → Global Settings → API Keys → **Account API key for "Email & Collaboration"**. A *User* API key authenticates but every HEC call then returns HTTP 500. | Phishing, malware, DLP and anomaly events with sender and recipient, per scope. Spam and graymail are skipped unless *Include spam/graymail* is on. | 5 min |
 | **Microsoft Entra ID & Defender** | The client's directory ID (after admin consent, see [ENTRA_SETUP.md](ENTRA_SETUP.md#5-collect-the-clients-entra-and-defender-logs)) | Sign-ins, directory audits, Defender XDR alerts | 5 min |
 | **Zabbix** | API URL plus an API token for a read-only user (Zabbix 5.4+) | Problems and recoveries. Mapped to clients by an event/host tag (default `client`) or by host group. | 2 min |
+| **CrowdStrike Falcon** | API client (Support and resources → API clients and keys) with **Alerts: Read**, plus **Flight Control: Read** on a parent CID to name child CIDs. Pick the API URL for your cloud (US-1, US-2, EU-1, GovCloud). | Alerts API v2: endpoint, identity, cloud and OverWatch detections with host, user, command line, hash and ATT&CK technique. A parent CID's client covers every child; map each CID to a client. | 2 min |
+| **Cloudflare** | API token with **Account › Account Settings: Read** (audit logs) and **Account › Access: Audit Logs: Read** (Zero Trust) on each client account | Account audit logs (configuration changes, API tokens, members) and Zero Trust Access sign-in requests. Each account maps to a client. For WAF, DNS and Gateway logs, set up Logpush to Logged's HTTP ingest. | 5 min |
+| **Cisco Duo** | Admin API application (Applications → Protect an application → *Admin API*) with **Grant read log**: API hostname, integration key, secret key. An MSP parent's Accounts API credentials plus child account IDs read every client. | Authentication logs (push, passcode, phone; approvals, denials and fraud reports) and administrator actions such as bypass codes and policy changes | 5 min |
+| **Google Workspace** | A Google Cloud service account with a JSON key and **domain-wide delegation** for `https://www.googleapis.com/auth/admin.reports.audit.readonly` (Admin console → Security → API controls), plus an admin to act as | Reports API: sign-ins (failures, suspicious logins, 2-Step Verification changes), admin console changes, SAML app sign-ins and OAuth grants. Looks back three hours each run for late-arriving data without duplicating. | 10 min |
+| **Okta** | API token from a read-only administrator | System Log: sign-ins, MFA challenges and factor changes, lockouts, admin actions and ThreatInsight detections | 2 min |
 | **Generic REST API** | URL with a `{since}` placeholder, items path, timestamp field, optional next-page path and auth header | Any JSON API that returns events, such as a cloud audit log | 5 min |
 
-Vendor alerts (SentinelOne, Huntress, Defender, Harmony) become alerts in Logged directly (`bh-ven-001` and the vendor analytic). They are then correlated with network and identity activity on the same user, host or IP. For example, a Huntress detection on a laptop joins the same incident as that laptop's beaconing seen at the firewall.
+Vendor alerts (SentinelOne, CrowdStrike, Huntress, Defender, Harmony) become alerts in Logged directly (`bh-ven-001` and the vendor analytic). They are then correlated with network and identity activity on the same user, host or IP. For example, a Huntress detection on a laptop joins the same incident as that laptop's beaconing seen at the firewall.
 
 ## Zabbix
 

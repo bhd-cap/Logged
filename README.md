@@ -7,8 +7,8 @@ It has three parts:
 | Part | Runs where | What it does |
 |---|---|---|
 | **Collector** (`logged-collector`) | At the client site, in Docker or a Proxmox LXC | Receives syslog (UDP/TCP/TLS), NetFlow/IPFIX, HTTP and log files from local devices. Labels and filters them, buffers to disk when the WAN is down, and forwards compressed batches to the cloud. Scans the local network for vulnerabilities on a schedule. Reports its health to Zabbix. |
-| **Server** (`logged-server`) | In the cloud, one per MSSP | Parses and normalises events from 20+ formats. Pulls from vendor APIs (SentinelOne, Huntress, NinjaOne, Check Point Harmony, Entra ID / Defender, Zabbix). Runs detection rules and network analytics, correlates alerts into incidents, and stores everything per client with its own retention. |
-| **Dashboard** | Built into the server | Fleet watch board across clients, incidents, alerts, log search, network (NDR), identity, vulnerabilities, detection rules, data sources and settings. Staff and client users sign in with Entra ID. |
+| **Server** (`logged-server`) | In the cloud, one per MSSP | Parses and normalises events from 20+ formats. Pulls from vendor APIs (SentinelOne, CrowdStrike, Huntress, NinjaOne, Check Point Harmony, Entra ID / Defender, Okta, Duo, Google Workspace, Cloudflare, Zabbix) and public threat-intel feeds. Runs detection rules and network analytics, correlates alerts into incidents, and stores everything per client with its own retention. |
+| **Dashboard** | Built into the server | Fleet watch board across clients, incidents, alerts, log search, network (NDR), identity, vulnerabilities, detection rules, data sources and settings. Staff and client users sign in with Entra ID, or with an invited Logged account and an authenticator app. |
 
 It also exposes a REST API for XDR, SOAR and cloud platforms, and a summary API for the **BlackHawk OneVision** client portal.
 
@@ -22,8 +22,9 @@ It also exposes a REST API for XDR, SOAR and cloud platforms, and a summary API 
 │ logged-collector ────────┘                   │ ClickHouse      Postgres      Teams /    │
 │  (Docker or LXC)         │                   │ (events, TTL    (incidents,   Slack /    │
 └──────────────────────────┘                   │  per client)     rules, RLS)  webhooks   │
- SentinelOne · Huntress · NinjaOne · Harmony ─▶│ API connectors                           │
- Entra ID / Defender · Zabbix                  │ dashboard · REST API · OneVision API     │
+ SentinelOne · CrowdStrike · Huntress ·        │                                          │
+ NinjaOne · Harmony · Entra/Defender · Okta  ─▶│ API connectors · threat-intel feeds      │
+ Duo · Google · Cloudflare · Zabbix            │ dashboard · REST API · OneVision API     │
                                                └──────────────────────────────────────────┘
 ```
 
@@ -42,8 +43,8 @@ Open http://localhost:8080 and pick a demo user. "Avery Stone" is the SOC lead a
 
 - **Cloud:** `deploy/cloud/` contains a Docker Compose stack with the server, ClickHouse, Postgres, and Caddy for automatic HTTPS. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 - **Collector:** use `deploy/collector/` for Docker, or `deploy/lxc/` for a Proxmox LXC or any systemd host. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#on-site-collector).
-- **Sign-in:** set up Entra ID for staff and per-client access with [docs/ENTRA_SETUP.md](docs/ENTRA_SETUP.md).
-- **Sources:** device and vendor setup is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md). It covers Check Point, FortiGate, Palo Alto, Cisco ASA, SonicWall, Meraki, pfSense, Windows, Linux, NetFlow, Zeek/Suricata, SentinelOne, Huntress, NinjaOne, Harmony, Entra/Defender and Zabbix.
+- **Sign-in:** set up Entra ID for staff and per-client access with [docs/ENTRA_SETUP.md](docs/ENTRA_SETUP.md). Invitations, the email gateway and local accounts with MFA are in [docs/USERS_AND_SIGNIN.md](docs/USERS_AND_SIGNIN.md).
+- **Sources:** device and vendor setup is in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md). It covers Check Point, FortiGate, Palo Alto, Cisco ASA, SonicWall, Meraki, pfSense, Windows, Linux, NetFlow, Zeek/Suricata, SentinelOne, CrowdStrike, Huntress, NinjaOne, Harmony, Entra/Defender, Okta, Duo, Google Workspace, Cloudflare and Zabbix.
 - **Monitoring:** the Zabbix templates for the collector and server are in `deploy/zabbix/`.
 
 ## Documentation
@@ -53,8 +54,10 @@ Open http://localhost:8080 and pick a demo user. "Avery Stone" is the SOC lead a
 | [Architecture](docs/ARCHITECTURE.md) | Data flow, storage, tenancy and security model |
 | [Deployment](docs/DEPLOYMENT.md) | Cloud stack, collectors, retention, backups, scaling |
 | [Entra ID setup](docs/ENTRA_SETUP.md) | App registration, app roles, staff vs. client users |
+| [Users and sign-in](docs/USERS_AND_SIGNIN.md) | Invitations, email gateway (SMTP or Microsoft 365), local accounts with MFA, Duo, Google and Okta |
 | [Integrations](docs/INTEGRATIONS.md) | Per-device and per-vendor setup, OneVision, XDR/SOAR |
 | [Detections](docs/DETECTIONS.md) | Rule format, analytics, writing and testing rules |
+| [Threat intel](docs/THREAT_INTEL.md) | Feed catalog, top threats, applying to all or chosen clients, automatic apply |
 | [Scanning](docs/SCANNING.md) | Network vulnerability scanning: what it checks, safety limits, CVE matching, finding lifecycle |
 | [API](docs/API.md) | Authentication, query language, endpoints (OpenAPI at `/api/v1/openapi.yaml`) |
 | [Roadmap](docs/ROADMAP.md) | The path to an open-XDR platform |

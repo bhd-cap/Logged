@@ -248,7 +248,9 @@ func TestOktaSystemLogCursor(t *testing.T) {
 			return
 		}
 		after := r.URL.Query().Get("after")
-		next := func(a string) { w.Header().Add("Link", `<`+srv.URL+`/api/v1/logs?after=`+a+`&sortOrder=ASCENDING&limit=1000>; rel="next"`) }
+		next := func(a string) {
+			w.Header().Add("Link", `<`+srv.URL+`/api/v1/logs?after=`+a+`&sortOrder=ASCENDING&limit=1000>; rel="next"`)
+		}
 		w.Header().Add("Link", `<`+srv.URL+r.URL.RequestURI()+`>; rel="self"`)
 		switch after {
 		case "":

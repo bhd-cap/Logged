@@ -145,7 +145,7 @@ func (c *crowdStrike) event(m map[string]any) schema.Event {
 		ID: schema.NewID(), SourceType: "crowdstrike", Vendor: "CrowdStrike", Product: "Falcon", Category: schema.CatAlert, Action: "alert",
 		Timestamp: parseTime(firstNonEmpty(str(m, "timestamp"), str(m, "created_timestamp"))),
 		Host:      firstNonEmpty(str(dev, "hostname"), str(m, "hostname")), SrcIP: str(dev, "local_ip"),
-		User:      str(m, "user_name"), Signature: firstNonEmpty(str(m, "display_name"), str(m, "name"), "Falcon alert"), SignatureID: str(m, "composite_id"),
+		User: str(m, "user_name"), Signature: firstNonEmpty(str(m, "display_name"), str(m, "name"), "Falcon alert"), SignatureID: str(m, "composite_id"),
 		FileHash: firstNonEmpty(str(m, "sha256"), str(m, "md5")), FilePath: str(m, "filepath"), Process: str(m, "filename"), CommandLine: str(m, "cmdline"),
 		Raw: rawJSON(m),
 	}

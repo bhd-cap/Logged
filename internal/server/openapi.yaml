@@ -204,6 +204,35 @@ paths:
   /intel:
     get: {summary: List threat intel indicators, responses: {"200": {description: OK}}}
     post: {summary: "Add indicators (structured list or newline text; types ip, cidr, domain, url, hash)", responses: {"200": {description: OK}}}
+  /intel/feeds:
+    get: {summary: "Threat-intel feed catalog, subscriptions, last pull and key status (BlackHawk staff)", responses: {"200": {description: OK}}}
+    post: {summary: "Add a custom feed {name, url, threat, severity, ttl_days, interval_hours} (admins; public URLs only)", responses: {"201": {description: Created}}}
+  /intel/feeds/{id}:
+    put: {summary: "Subscribe or change a feed {enabled, mode: review|auto, tenant_ids, interval_hours, ttl_days, min_confidence} (admins)", responses: {"200": {description: OK}}}
+    delete: {summary: "Remove a custom feed (admins)", responses: {"200": {description: OK}}}
+  /intel/feeds/{id}/pull:
+    post: {summary: "Pull a feed now into staging (and apply what is set to apply automatically)", responses: {"200": {description: OK}}}
+  /intel/feed-keys:
+    put: {summary: "Save or remove a feed key {provider: abusech|otx, key} (admins)", responses: {"200": {description: OK}}}
+  /intel/threats:
+    get: {summary: "Staged indicators grouped by threat, ranked, with where each is applied (?feed=&q=)", responses: {"200": {description: OK}}}
+  /intel/threats/indicators:
+    get: {summary: "A staged threat's indicators (?threat=)", responses: {"200": {description: OK}}}
+  /intel/apply:
+    post: {summary: "Apply threats {threats, tenant_ids (empty = all clients), ttl_days, automatic} or a whole feed {feed, all: true}", responses: {"200": {description: OK}, "202": {description: Applying in the background}}}
+  /intel/withdraw:
+    post: {summary: "Remove a threat's indicators {threat, tenant_ids?} and stop applying it automatically", responses: {"200": {description: OK}}}
+  /users/{id}/invite:
+    post: {summary: "Send a new invitation, or reset a local user's password and authenticator {sign_in?: entra|local}", responses: {"200": {description: "user and invite {sent, link (only when not emailed), sign_in, expires}"}}}
+  /settings/email:
+    get: {summary: "Email gateway for invitations (secrets never returned)", responses: {"200": {description: OK}}}
+    put: {summary: "Set the email gateway {provider: smtp|graph, from, from_name, host, port, security, username, password, tenant_id, client_id, client_secret} or {clear: true}", responses: {"200": {description: OK}}}
+  /settings/email/test:
+    post: {summary: "Send a test email {to}", responses: {"200": {description: "{ok, error?}"}}}
+  /invites/lookup:
+    post: {summary: "Public: look up an invitation {token}; local invitations include the authenticator enrolment secret", security: [], responses: {"200": {description: OK}, "404": {description: Invalid or expired}}}
+  /invites/accept:
+    post: {summary: "Public: accept a local invitation {token, password, code}; starts a session", security: [], responses: {"200": {description: OK}, "400": {description: Password or code rejected}}}
   /notifications:
     get: {summary: List notification channels, responses: {"200": {description: OK}}}
     post: {summary: Create Teams / Slack / signed webhook channel, responses: {"201": {description: Created}}}
