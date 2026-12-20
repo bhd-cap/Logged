@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useApi, tenantPath, type Hist, type Alert } from '../lib/api';
 import { useRange, useSession } from '../lib/session';
@@ -64,6 +64,7 @@ export function Identity() {
             <RankBars rows={data?.sources ?? []} label={(r) => sourceLabel(r.source_type)} value={(r) => r.count} />
           </Panel>
         </div>
+        {tenant !== 'all' && <DirectoryAccounts tenant={tenant} onPick={(u) => entity('user', u)} />}
         <Panel title="Account and group changes" className="mt-4">
           <Table dense rows={data?.iam_changes ?? []} empty={<p className="text-[13px] text-ink-2 py-3">No account, group or role changes in this range.</p>} cols={[
             { key: 'ts', label: 'Time', render: (r) => <span className="tnum text-ink-2 whitespace-nowrap">{stamp(r.ts)}</span> },
@@ -138,5 +139,45 @@ export function Entity() {
         )}
       </Loading>
     </div>
+  );
+}
+
+const SOURCE_NAME: Record<string, string> = { entra: 'Entra ID', ad: 'Active Directory' };
+
+/** Accounts synced from Entra ID and Active Directory, privileged ones first. */
+function DirectoryAccounts({ tenant, onPick }: { tenant: string; onPick: (u: string) => void }) {
+  const [priv, setPriv] = useState(true);
+  const [q, setQ] = useState('');
+  const { data } = useApi<any>(`/api/v1/tenants/${tenant}/identities?limit=200${priv ? '&privileged=1' : ''}${q ? '&q=' + encodeURIComponent(q) : ''}`, [priv, q]);
+  if (!data) return null;
+  const s = data.summary ?? {};
+  if (!s.accounts) {
+    return (
+      <Panel title="Directory accounts" className="mt-4">
+        <Empty title="No directory synced yet">Turn on directory sync for this client's Entra ID connector (collect "directory") or its Active Directory sign-in connection. Logged then knows which accounts are admins, and raises incidents that involve them.</Empty>
+      </Panel>
+    );
+  }
+  const stale = Date.now() - 90 * 864e5;
+  return (
+    <Panel title="Directory accounts" className="mt-4" aside={<span>{(data.directories ?? []).map((d: any) => `${SOURCE_NAME[d.source] ?? d.source} ${d.directory}`).join(', ')}</span>}>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+        {[['Accounts', s.accounts], ['Privileged', s.privileged], ['Privileged, unused 90+ days', s.privileged_stale], ['Privileged but disabled', s.privileged_disabled]].map(([k, v]) => (
+          <div key={k as string} className="rounded border border-line px-3 py-2"><div className="text-[12.5px] text-ink-2">{k}</div><div className="text-[20px] font-semibold">{compact(v as number)}</div></div>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} /> Privileged only</label>
+        <input aria-label="Find an account" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find an account" className="h-8 w-60 rounded border border-line bg-console px-2.5 text-[13px] outline-none focus:border-sky" />
+        <span className="text-[12.5px] text-ink-3">{compact(data.matched)} shown</span>
+      </div>
+      <Table dense rows={data.identities ?? []} onRow={(i) => onPick(i.upn || i.sam)} empty={<p className="text-[13px] text-ink-2 py-3">No accounts match.</p>} cols={[
+        { key: 'upn', label: 'Account', render: (i) => <div>{i.display_name || i.upn || i.sam}<div className="text-[12px] text-ink-3">{i.upn || i.sam}</div></div> },
+        { key: 'source', label: 'Directory', render: (i) => SOURCE_NAME[i.source] ?? i.source },
+        { key: 'privileged_via', label: 'Admin through', render: (i) => i.privileged ? (i.privileged_via ?? []).join(', ') : <span className="text-ink-3">Not privileged</span> },
+        { key: 'enabled', label: 'Status', render: (i) => !i.enabled ? <Status s="disabled" label="Disabled" /> : i.last_logon && new Date(i.last_logon).getTime() < stale ? <Status s="partial" label="Unused 90+ days" /> : <Status s="active" label="Active" /> },
+        { key: 'last_logon', label: 'Last sign-in', render: (i) => <span className="text-ink-2 whitespace-nowrap">{i.last_logon ? ago(i.last_logon) : 'Unknown'}</span> },
+      ]} />
+    </Panel>
   );
 }

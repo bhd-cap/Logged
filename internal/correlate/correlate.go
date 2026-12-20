@@ -42,13 +42,15 @@ type Correlator struct {
 	Notify func(Notice)
 	// Risk adds host vulnerability context to incident scores (nil = off).
 	Risk *RiskIndex
+	// Idents marks privileged directory accounts (nil = not used).
+	Idents *IdentityIndex
 
 	mu sync.Mutex // serializes correlation so concurrent alerts don't open duplicate incidents
 }
 
 // New returns a correlator with defaults.
 func New(m *meta.Meta) *Correlator {
-	return &Correlator{Meta: m, Window: 24 * time.Hour, MinIncidentSeverity: schema.SevHigh, Risk: NewRiskIndex(m)}
+	return &Correlator{Meta: m, Window: 24 * time.Hour, MinIncidentSeverity: schema.SevHigh, Risk: NewRiskIndex(m), Idents: NewIdentityIndex(m)}
 }
 
 // Kill-chain order of ATT&CK tactics (for progression scoring and the UI).
@@ -319,6 +321,15 @@ func (c *Correlator) attach(ctx context.Context, in *meta.Incident, alerts []*me
 			in.HostRisk = hr
 		}
 	}
+	if c.Idents != nil {
+		if pu, err := c.Idents.Privileged(ctx, in.TenantID, in.Entities); err == nil {
+			if len(pu) > len(in.Privileged) {
+				in.Timeline = append(in.Timeline, meta.TimelineEntry{At: now, Kind: "identity",
+					Text: fmt.Sprintf("%s Score %+d.", privSentence(pu), privPointsOf(pu)-privPointsOf(in.Privileged))})
+			}
+			in.Privileged = pu
+		}
+	}
 	if len(in.Timeline) > 500 {
 		in.Timeline = in.Timeline[len(in.Timeline)-500:]
 	}
@@ -350,7 +361,8 @@ func rescore(in *meta.Incident, alerts []*meta.Alert, prevSev uint8) {
 	if hi-lo >= 4 { // spans several kill-chain stages
 		score += 5
 	}
-	score += riskPoints(in.HostRisk) // the target is known to be vulnerable
+	score += riskPoints(in.HostRisk)     // the target is known to be vulnerable
+	score += privPointsOf(in.Privileged) // an admin account is involved
 	in.Score = min(100, score)
 	sev := in.BaseSeverity
 	switch {
@@ -428,6 +440,9 @@ func summarize(in *meta.Incident) string {
 		s += " " + strings.Join(parts, ". ") + "."
 	}
 	if r := riskSentence(in.HostRisk); r != "" {
+		s += " " + r
+	}
+	if r := privSentence(in.Privileged); r != "" {
 		s += " " + r
 	}
 	return s

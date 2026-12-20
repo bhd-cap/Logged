@@ -332,6 +332,8 @@ type Incident struct {
 	HostRisk []HostRisk `json:"host_risk,omitempty"`
 	// CVEs named by its alerts (exploit signatures, vendor detections).
 	CVEs []string `json:"cves,omitempty"`
+	// Privileged directory accounts involved; they add points to Score.
+	Privileged []PrivilegedUser `json:"privileged,omitempty"`
 }
 
 // HostRisk is the vulnerability picture of one host involved in an incident
@@ -382,6 +384,39 @@ type Indicator struct {
 	Confidence int       `json:"confidence,omitempty"`
 	Ref        string    `json:"ref,omitempty"`
 	LastSeen   time.Time `json:"last_seen,omitzero"`
+}
+
+// Identity is an account from a client's directory (Entra ID or on-premises
+// Active Directory), kept in sync so analysts know who is privileged,
+// disabled or stale when an account shows up in an incident.
+type Identity struct {
+	ID            string    `json:"id"`
+	TenantID      string    `json:"tenant_id"`
+	Source        string    `json:"source"`    // entra, ad
+	Directory     string    `json:"directory"` // Entra tenant id, or AD domain (corp.example.com)
+	ExternalID    string    `json:"external_id,omitempty"`
+	UPN           string    `json:"upn,omitempty"`
+	Email         string    `json:"email,omitempty"`
+	SAM           string    `json:"sam,omitempty"` // AD sAMAccountName
+	DisplayName   string    `json:"display_name,omitempty"`
+	Kind          string    `json:"kind,omitempty"` // member, guest, service
+	Enabled       bool      `json:"enabled"`
+	Privileged    bool      `json:"privileged"`
+	PrivilegedVia []string  `json:"privileged_via,omitempty"` // admin roles or groups
+	Groups        []string  `json:"groups,omitempty"`         // at most 50
+	LastLogon     time.Time `json:"last_logon,omitzero"`
+	PasswordSet   time.Time `json:"password_set,omitzero"`
+	Created       time.Time `json:"created,omitzero"`
+	SyncedAt      time.Time `json:"synced_at"`
+}
+
+// PrivilegedUser is a privileged directory account involved in an incident.
+type PrivilegedUser struct {
+	User   string   `json:"user"`
+	Via    []string `json:"via,omitempty"`
+	Source string   `json:"source"`
+	Stale  bool     `json:"stale,omitempty"`    // no sign-in for 90 days
+	Off    bool     `json:"disabled,omitempty"` // disabled in the directory, yet active here
 }
 
 // Notification is an outbound channel for alerts/incidents.

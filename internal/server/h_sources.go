@@ -286,12 +286,13 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		Version       string              `json:"version"`
-		Hostname      string              `json:"hostname"`
-		IP            string              `json:"ip"`
-		ConfigVersion int                 `json:"config_version"`
-		ScanVersion   int                 `json:"scan_version"`
-		Stats         meta.CollectorStats `json:"stats"`
+		Version          string              `json:"version"`
+		Hostname         string              `json:"hostname"`
+		IP               string              `json:"ip"`
+		ConfigVersion    int                 `json:"config_version"`
+		ScanVersion      int                 `json:"scan_version"`
+		DirectoryVersion int                 `json:"directory_version"`
+		Stats            meta.CollectorStats `json:"stats"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&b); err != nil {
 		writeErr(w, 400, "bad heartbeat")
@@ -309,6 +310,15 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"server_time": time.Now().UTC(), "config_version": c.ConfigVersion, "collector_id": c.ID, "tenant_id": c.TenantID}
 	if c.ConfigVersion != b.ConfigVersion {
 		resp["config"] = c.Config
+	}
+	if s.relaysFor(r.Context(), c.ID, c.TenantID) {
+		resp["auth_relay"] = true // keep a long-poll open for Active Directory sign-ins
+	}
+	if ds, ver := s.directorySyncFor(r.Context(), c.ID, c.TenantID); ver > 0 {
+		resp["directory_version"] = ver
+		if ver != b.DirectoryVersion {
+			resp["directory"] = ds // null switches directory sync off
+		}
 	}
 	if c.ScanVersion > 0 {
 		resp["scan_version"] = c.ScanVersion

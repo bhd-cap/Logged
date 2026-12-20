@@ -229,6 +229,9 @@ func Seed(ctx context.Context, m *meta.Meta) error {
 			return err
 		}
 	}
+	if err := seedDirectories(ctx, m, now); err != nil {
+		return err
+	}
 	vulns := []meta.Vulnerability{
 		{TenantID: "harbor-logistics", AssetHost: "PA-HARBOR-01", AssetIP: "10.30.0.1", CVE: "CVE-2024-3400", Title: "PAN-OS GlobalProtect command injection", Severity: 5, CVSS: 10, EPSS: 0.96, KEV: true, Port: 443, Solution: "Upgrade PAN-OS to a fixed release"},
 		{TenantID: "harbor-logistics", AssetHost: "hl-erp01", AssetIP: "10.30.1.20", CVE: "CVE-2023-34362", Title: "MOVEit Transfer SQL injection", Severity: 5, CVSS: 9.8, EPSS: 0.94, KEV: true, Port: 443},
@@ -630,4 +633,47 @@ func (g *Generator) harmony(b *batch, t *Tenant, ts time.Time, typ string) {
 	b.ev(t.ID, schema.Event{Timestamp: ts, SourceType: "harmony_email", Vendor: "Check Point", Product: "Harmony Email & Collaboration (office365_emails)",
 		Category: cat, Signature: map[bool]string{true: "Phishing email from no-reply@docusign-secure.example", false: "Bulk email (" + typ + ")"}[typ == "phishing"], Message: desc, User: user, Severity: sev, Action: state,
 		Attrs: map[string]string{"sender": "no-reply@docusign-secure.example", "sender_domain": "docusign-secure.example", "event_type": typ, "state": state, "alert_id": schema.NewID()}})
+}
+
+// seedDirectories gives each demo client an Active Directory (and Riverbend
+// an Entra ID) with a few admins, so privileged-account scoring and the
+// Identity page's directory panel have something to show.
+func seedDirectories(ctx context.Context, m *meta.Meta, now time.Time) error {
+	admins := map[string]map[string][]string{
+		"riverbend-health": {"administrator": {"Domain Admins", "Enterprise Admins"}, "t.hale": {"Domain Admins"}, "svc_backup": {"Backup Operators"}},
+		"summit-legal":     {"admin.slg": {"Domain Admins"}, "c.dubois": {"Account Operators"}},
+		"harbor-logistics": {"w.larsen": {"Domain Admins"}},
+	}
+	for i, t := range Tenants {
+		var ids []meta.Identity
+		for j, u := range t.Users {
+			id := meta.Identity{ExternalID: fmt.Sprintf("demo-%s-%s", t.ID, u), SAM: u, UPN: u + "@" + t.Domain, Email: u + "@" + t.Domain,
+				DisplayName: u, Enabled: true, Kind: "member", LastLogon: now.Add(-time.Duration(1+j*5) * time.Hour), Created: now.AddDate(-2, 0, -j)}
+			if strings.HasPrefix(u, "svc_") {
+				id.Kind = "service"
+			}
+			if via := admins[t.ID][u]; via != nil {
+				id.Privileged, id.PrivilegedVia = true, via
+			}
+			if u == "admin.slg" { // an admin nobody has used in months
+				id.LastLogon = now.AddDate(0, -4, 0)
+			}
+			ids = append(ids, id)
+		}
+		ids = append(ids, meta.Identity{ExternalID: fmt.Sprintf("demo-%s-former", t.ID), SAM: "former.it", UPN: "former.it@" + t.Domain,
+			DisplayName: "Former IT contractor", Enabled: false, Privileged: i == 0, PrivilegedVia: map[bool][]string{true: {"Domain Admins"}}[i == 0],
+			LastLogon: now.AddDate(0, -7, 0)})
+		if _, _, _, err := m.SyncIdentities(ctx, t.ID, "ad", t.Domain, ids); err != nil {
+			return err
+		}
+	}
+	// Riverbend also syncs Entra ID (Microsoft 365)
+	rb := Tenants[0]
+	_, _, _, err := m.SyncIdentities(ctx, rb.ID, "entra", "demo-riverbend-tenant", []meta.Identity{
+		{ExternalID: "e-romero", UPN: "s.romero@" + rb.Domain, Email: "s.romero@" + rb.Domain, DisplayName: "Sofia Romero", Enabled: true, Kind: "member",
+			Privileged: true, PrivilegedVia: []string{"Global Administrator"}, LastLogon: now.Add(-2 * time.Hour)},
+		{ExternalID: "e-chen", UPN: "m.chen@" + rb.Domain, Email: "m.chen@" + rb.Domain, DisplayName: "Ming Chen", Enabled: true, Kind: "member", LastLogon: now.Add(-30 * time.Minute)},
+		{ExternalID: "e-guest", UPN: "auditor_ext#EXT#@riverbend.onmicrosoft.com", DisplayName: "External auditor", Enabled: true, Kind: "guest", LastLogon: now.AddDate(0, -1, 0)},
+	})
+	return err
 }

@@ -238,6 +238,20 @@ export function IncidentDetail() {
         <div className="flex flex-col gap-4 min-w-0">
           {assistant && triage && <IncidentAssistant key={inc.id} tenant={inc.tenant_id} id={inc.id} canNote={triage} onNoted={reload} />}
           {!!inc.host_risk?.length && <HostRiskPanel hr={inc.host_risk} tenant={inc.tenant_id} />}
+          {!!inc.privileged?.length && (
+            <Panel title="Privileged accounts" aside={<span title="Added to the incident score">+10 score</span>}>
+              <ul className="flex flex-col gap-2">
+                {inc.privileged.map((p) => (
+                  <li key={p.user} className="text-[13px]">
+                    <Link className="hover:text-sky" to={tenantPath(inc.tenant_id, `/entities/user/${encodeURIComponent(p.user)}`)}>{p.user}</Link>
+                    <span className="text-ink-2"> {p.source === 'ad' ? 'Active Directory' : 'Entra ID'}: {(p.via ?? []).join(', ')}</span>
+                    {p.disabled && <span className="ml-2"><Status s="error" label="Disabled in the directory" /></span>}
+                    {p.stale && !p.disabled && <span className="ml-2"><Status s="partial" label="Unused 90+ days" /></span>}
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
           <Panel title="Involved entities"><EntityChips entities={inc.entities} tenant={inc.tenant_id} /></Panel>
           <Panel title="Seen by">
             <ul className="flex flex-wrap gap-1.5">{(inc.sources ?? []).filter((s) => s !== 'rule').map((s) => <li key={s} className="rounded bg-console px-2 py-[2px] text-[12.5px]">{sourceLabel(s)}</li>)}</ul>

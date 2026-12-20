@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"strconv"
@@ -60,7 +61,7 @@ func (s *Server) applyTenant(t *meta.Tenant, b tenantBody) error {
 			if !isGUID(id) {
 				return errf(400, "entra tenant id %q is not a GUID", id)
 			}
-			if s.Entra != nil && strings.EqualFold(id, s.Entra.Cfg.ProviderTenantID) {
+			if ent := s.entra(context.Background()); ent != nil && strings.EqualFold(id, ent.Cfg.ProviderTenantID) {
 				return errf(400, "the provider directory cannot be mapped to a client tenant")
 			}
 			ids = append(ids, id)

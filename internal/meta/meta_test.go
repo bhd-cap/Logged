@@ -56,6 +56,18 @@ func conformance(t *testing.T, m *Meta) {
 	if got, err := m.UserByIdpKey(ctx, "okta-acme|00u1"); err != nil || got.ID != cu.ID {
 		t.Fatalf("user by idp key %v %v", got, err)
 	}
+	if a, _, _, err := m.SyncIdentities(ctx, "acme", "ad", "corp.acme.example", []Identity{
+		{ExternalID: "g1", UPN: "da@corp.acme.example", Privileged: true, PrivilegedVia: []string{"Domain Admins"}},
+		{ExternalID: "g2", UPN: "pat@corp.acme.example"},
+	}); err != nil || a != 2 {
+		t.Fatalf("sync identities: %d %v", a, err)
+	}
+	if priv, err := m.ListIdentities(ctx, TenantScope("acme"), IdentityFilter{Privileged: true}); err != nil || len(priv) != 1 || priv[0].PrivilegedVia[0] != "Domain Admins" {
+		t.Fatalf("privileged identities: %+v %v", priv, err)
+	}
+	if other, _ := m.ListIdentities(ctx, TenantScope("globex"), IdentityFilter{}); len(other) != 0 {
+		t.Fatalf("identities crossed tenants: %+v", other)
+	}
 	if users, _ := m.ListUsers(ctx, TenantScope("acme")); len(users) != 1 {
 		t.Fatalf("acme users %v", users)
 	}
@@ -303,5 +315,32 @@ func TestPostgresMeta(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSyncIdentities(t *testing.T) {
+	m := New(NewMemDocs(), "k")
+	ctx := context.Background()
+	_ = m.PutTenant(ctx, &Tenant{ID: "acme", Name: "Acme"})
+	a, u, r, err := m.SyncIdentities(ctx, "acme", "ad", "corp.acme.test", []Identity{
+		{ExternalID: "g1", UPN: "jdoe@corp.acme.test", SAM: "jdoe", Enabled: true},
+		{ExternalID: "g2", UPN: "admin@corp.acme.test", SAM: "admin", Enabled: true, Privileged: true, PrivilegedVia: []string{"Domain Admins"}},
+	})
+	if err != nil || a != 2 || u != 0 || r != 0 {
+		t.Fatalf("first sync: %d %d %d %v", a, u, r, err)
+	}
+	a, u, r, _ = m.SyncIdentities(ctx, "acme", "ad", "corp.acme.test", []Identity{{ExternalID: "g2", UPN: "admin@corp.acme.test", Privileged: true}})
+	if a != 0 || u != 1 || r != 1 {
+		t.Fatalf("second sync: %d %d %d", a, u, r)
+	}
+	priv, _ := m.ListIdentities(ctx, TenantScope("acme"), IdentityFilter{Privileged: true})
+	if len(priv) != 1 || priv[0].TenantID != "acme" || priv[0].Source != "ad" {
+		t.Fatalf("privileged: %+v", priv)
+	}
+	// another directory in the same client is untouched
+	_, _, _, _ = m.SyncIdentities(ctx, "acme", "entra", "tid-1", []Identity{{ExternalID: "o1", UPN: "x@acme.test"}})
+	all, _ := m.ListIdentities(ctx, TenantScope("acme"), IdentityFilter{})
+	if len(all) != 2 {
+		t.Fatalf("all: %+v", all)
 	}
 }

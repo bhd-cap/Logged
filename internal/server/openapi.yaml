@@ -242,6 +242,11 @@ paths:
     post: {summary: "Assistant summary of an incident", parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: "{summary, provider, model, input_tokens, output_tokens, events_sent}"}, "422": {description: Declined by the model}}}
   /tenants/{tenant}/ai/query:
     post: {summary: "Write a query from a plain-English question {question}", parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: "{query, explanation}"}, "422": {description: No valid query}}}
+  /settings/entra:
+    get: {summary: "BlackHawk's Entra app (secret never returned) and clients signing in with Entra", responses: {"200": {description: OK}}}
+    put: {summary: "Set the Entra app {client_id, client_secret, provider_tenant_id}; an empty client_id removes it", responses: {"200": {description: OK}}}
+  /tenants/{tenant}/identities:
+    get: {summary: "Directory accounts (Entra ID, Active Directory) with privileged/stale/disabled counts (?privileged=1&q=)", parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: OK}}}
   /settings/sso:
     get: {summary: "Google app and single sign-on connections (secrets never returned)", responses: {"200": {description: OK}}}
   /settings/sso/google:

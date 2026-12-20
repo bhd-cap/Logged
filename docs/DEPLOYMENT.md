@@ -156,6 +156,15 @@ SENSOR_IFACE=eth1 docker compose --profile sensor up -d
 
 This starts Zeek (connections, DNS, HTTP, TLS, files) and Suricata (IDS) next to the collector. Uncomment the two `file` inputs in `collector.yaml` to forward their logs.
 
+### Active Directory
+
+For Active Directory sign-in and directory sync, the collector also needs:
+
+- TCP 636 (LDAPS), or 389 with StartTLS, to the client's domain controllers;
+- outbound HTTPS to Logged, which it already uses.
+
+Nothing on the client's network is opened to the internet. See [USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md#active-directory-on-premises).
+
 ### Spool and outages
 
 When the cloud is unreachable, batches are written to `spool.dir` (default `/var/lib/logged`, capped by `spool.max_bytes`, 20 GB by default). They are replayed in order when the connection returns. If the cap is reached, the oldest spool files are discarded first and counted as `dropped`, which the Zabbix template alerts on.

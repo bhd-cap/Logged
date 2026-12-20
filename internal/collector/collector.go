@@ -55,6 +55,7 @@ type Collector struct {
 	lastTick      time.Time
 	spoolMu       sync.Mutex
 	scan          *scanRunner
+	dir           *dirRunner
 }
 
 type runningInput struct {
@@ -105,6 +106,7 @@ func New(cfg *Config) (*Collector, error) {
 		}
 	}
 	c.scan = newScanRunner(c)
+	c.dir = newDirRunner(c)
 	return c, nil
 }
 
@@ -125,8 +127,10 @@ func (c *Collector) Run(ctx context.Context) error {
 		c.startInput(ctx, in, true)
 	}
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(7)
 	go func() { defer wg.Done(); c.scan.loop(ctx) }()
+	go func() { defer wg.Done(); c.dir.relayLoop(ctx) }()
+	go func() { defer wg.Done(); c.dir.syncLoop(ctx) }()
 	go func() { defer wg.Done(); c.batcher(ctx) }()
 	go func() { defer wg.Done(); c.retrier(ctx) }()
 	go func() { defer wg.Done(); c.heartbeatLoop(ctx) }()
@@ -512,7 +516,11 @@ func (c *Collector) heartbeat(ctx context.Context) {
 	c.scan.mu.Lock()
 	scanVer := c.scan.version
 	c.scan.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"version": Version, "hostname": host, "ip": localIP(), "config_version": ver, "scan_version": scanVer, "stats": st})
+	c.dir.mu.Lock()
+	dirVer := c.dir.version
+	c.dir.mu.Unlock()
+	body, _ := json.Marshal(map[string]any{"version": Version, "hostname": host, "ip": localIP(), "config_version": ver, "scan_version": scanVer,
+		"directory_version": dirVer, "stats": st})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.cfg.Cloud.URL, "/")+"/api/v1/collectors/heartbeat", bytes.NewReader(body))
 	if err != nil {
 		return
@@ -536,10 +544,14 @@ func (c *Collector) heartbeat(ctx context.Context) {
 		ScanVersion   int             `json:"scan_version"`
 		Scan          json.RawMessage `json:"scan"`
 		ScanRequest   string          `json:"scan_request"`
+		AuthRelay     bool            `json:"auth_relay"`
+		DirVersion    int             `json:"directory_version"`
+		Directory     json.RawMessage `json:"directory"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&hr); err != nil {
 		return
 	}
+	c.dir.apply(hr.AuthRelay, hr.DirVersion, hr.Directory)
 	if hr.ScanVersion > 0 {
 		c.scan.apply(hr.ScanVersion, hr.Scan, hr.ScanRequest)
 	}

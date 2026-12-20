@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api';
-import { Button, Input, Field } from '../components/ui';
+import { Button, Input, Field, Copyable } from '../components/ui';
 
 interface AuthCfg { entra: boolean; google?: boolean; sso?: boolean; local: boolean; demo: boolean; version: string }
 
@@ -35,7 +36,9 @@ function MicrosoftLogo() {
 export default function Login() {
   const [sp] = useSearchParams();
   const [cfg, setCfg] = useState<AuthCfg | null>(null);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(sp.get('email') ?? '');
+  const [dirName, setDirName] = useState(''); // "Acme AD" when the password goes to Active Directory
+  const [enroll, setEnroll] = useState<{ secret: string; qr: string } | null>(null);
   const [pw, setPw] = useState('');
   const [code, setCode] = useState('');
   const [mfa, setMfa] = useState(false);
@@ -95,13 +98,18 @@ export default function Login() {
                 // which sign-in this address uses: Okta, Google, Microsoft or a Logged password
                 const r = cfg.sso || cfg.entra ? await api<any>('/auth/discover', { method: 'POST', body: { email, return: ret } }) : { method: 'local' };
                 if (r.method === 'sso' || r.method === 'entra') { setGoing(r.name ?? 'Microsoft'); location.assign(r.url); return; }
-                if (r.method === 'local') { setStep('password'); return; }
+                if (r.method === 'local' || r.method === 'password') { setDirName(r.method === 'password' ? r.name : ''); setStep('password'); return; }
                 setErr("No sign-in is set up for that address. Contact BlackHawk Data.");
                 return;
               }
               await api('/auth/local', { method: 'POST', body: { email, password: pw, code } }); done();
             } catch (x: any) {
-              if (x.data?.mfa_required) {
+              if (x.data?.mfa_enroll) {
+                // password accepted; first sign-in sets up an authenticator app
+                const first = !enroll;
+                if (first) setEnroll({ secret: x.data.totp_secret, qr: await QRCode.toDataURL(x.data.totp_uri, { margin: 1, width: 168, color: { dark: '#0b1019', light: '#ffffff' } }) });
+                setMfa(true); setErr(first ? '' : x.message); setCode('');
+              } else if (x.data?.mfa_required) {
                 // first step passed: ask for the authenticator code without calling it an error
                 if (!mfa) { setMfa(true); setErr(''); } else { setErr(x.message); }
                 setCode('');
@@ -110,16 +118,25 @@ export default function Login() {
           }}>
             {(cfg.entra || cfg.google) && <p className="text-[12.5px] text-ink-3">Or continue with your work email</p>}
             <Field label="Work email"><Input type="email" autoComplete="username" value={email} readOnly={step === 'password'} onChange={(e) => setEmail(e.target.value)} required autoFocus={!cfg.entra && !cfg.google} /></Field>
-            {step === 'password' && <Field label="Password"><Input type="password" autoComplete="current-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} required /></Field>}
+            {step === 'password' && <Field label={dirName ? `Password (${dirName})` : 'Password'} hint={dirName ? 'Your usual work password. Your organization checks it.' : undefined}><Input type="password" autoComplete="current-password" autoFocus value={pw} onChange={(e) => setPw(e.target.value)} required readOnly={!!enroll} /></Field>}
+            {enroll && (
+              <div className="flex flex-col gap-2 rounded border border-line bg-deck p-3">
+                <p className="text-[13.5px]">Your password is right. To finish, add Logged to an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password). You'll enter a code each time you sign in.</p>
+                <div className="flex gap-3 items-start">
+                  <img src={enroll.qr} width={168} height={168} alt="QR code for your authenticator app" className="rounded bg-white p-1" />
+                  <div className="min-w-0 flex-1"><p className="text-[12.5px] text-ink-2 mb-1">Can't scan? Enter this key:</p><Copyable words value={enroll.secret.replace(/(.{4})/g, '$1 ').trim()} copy={enroll.secret} /></div>
+                </div>
+              </div>
+            )}
             {mfa && (
-              <Field label="Authenticator code" hint="The 6-digit code from the authenticator app you set up when you accepted your invitation.">
+              <Field label="Authenticator code" hint={enroll ? 'The 6-digit code the app shows now.' : 'The 6-digit code from your authenticator app.'}>
                 <Input autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} className="font-mono tracking-[0.2em]" value={code} onChange={(e) => setCode(e.target.value)} required />
               </Field>
             )}
             <Button kind="primary" disabled={busy || !!going} className="h-10 justify-center">
               {going ? `Taking you to ${going}…` : busy ? 'Checking…' : step === 'email' ? 'Continue' : 'Sign in'}
             </Button>
-            {step === 'password' && <button type="button" className="text-[13px] text-sky self-start" onClick={() => { setStep('email'); setPw(''); setMfa(false); setCode(''); }}>Use a different email</button>}
+            {step === 'password' && <button type="button" className="text-[13px] text-sky self-start" onClick={() => { setStep('email'); setPw(''); setMfa(false); setCode(''); setEnroll(null); setDirName(''); }}>Use a different email</button>}
           </form>
         )}
 

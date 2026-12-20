@@ -1,11 +1,14 @@
 package connectors
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/bhd-cap/logged/internal/meta"
+	"github.com/bhd-cap/logged/internal/parse"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -280,5 +283,66 @@ func TestOktaSystemLogCursor(t *testing.T) {
 	}
 	if !strings.Contains(c.Checkpoint, "after=c2") {
 		t.Fatalf("cursor %q", c.Checkpoint)
+	}
+}
+
+func TestEntraDirectorySync(t *testing.T) {
+	var userCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/oauth2/v2.0/token"):
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "gt", "expires_in": 3600})
+		case r.URL.Path == "/v1.0/directoryRoles":
+			json.NewEncoder(w).Encode(map[string]any{"value": []any{
+				map[string]any{"displayName": "Global Administrator", "members": []any{map[string]any{"@odata.type": "#microsoft.graph.user", "id": "u-admin"}, map[string]any{"@odata.type": "#microsoft.graph.servicePrincipal", "id": "sp-1"}}},
+				map[string]any{"displayName": "Directory Readers", "members": []any{map[string]any{"@odata.type": "#microsoft.graph.user", "id": "u-pat"}}},
+			}})
+		case r.URL.Path == "/v1.0/users":
+			userCalls++
+			if strings.Contains(r.URL.Query().Get("$select"), "signInActivity") {
+				w.WriteHeader(403) // no Entra ID P1
+				io.WriteString(w, `{"error":{"code":"Authentication_RequestFromNonPremiumTenantOrB2CTenant"}}`)
+				return
+			}
+			if r.URL.Query().Get("page") == "" {
+				json.NewEncoder(w).Encode(map[string]any{"value": []any{
+					map[string]any{"id": "u-admin", "userPrincipalName": "admin@acme.example", "accountEnabled": true, "userType": "Member"},
+				}, "@odata.nextLink": "http://" + r.Host + "/v1.0/users?page=2&$select=id"})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"value": []any{
+				map[string]any{"id": "u-pat", "userPrincipalName": "pat@acme.example", "mail": "pat@acme.example", "accountEnabled": false, "userType": "Guest"},
+			}})
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	m := meta.New(meta.NewMemDocs(), "k")
+	c := &meta.Connector{Type: "entra_id", Name: "e", Enabled: true, TenantID: "acme",
+		Config: map[string]string{"directory_id": "TID-1", "graph_url": srv.URL, "login_url": srv.URL, "collect": "directory", "client_id": "cid"}}
+	_ = m.SetConnectorSecrets(c, map[string]string{"client_secret": "s"})
+	_ = m.PutConnector(context.Background(), c)
+	var got []meta.Identity
+	var gotTenant, gotDir string
+	sch := NewScheduler(m, (&sink{got: map[string][]schema.Event{}}).submit, parse.New())
+	sch.Identities = func(_ context.Context, tenant, source, dir string, ids []meta.Identity) error {
+		got, gotTenant, gotDir = ids, tenant, dir
+		return nil
+	}
+	if err := sch.RunOnce(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	if gotTenant != "acme" || gotDir != "tid-1" || len(got) != 2 || userCalls != 3 {
+		t.Fatalf("sync: %s %s %d calls=%d", gotTenant, gotDir, len(got), userCalls)
+	}
+	if !got[0].Privileged || got[0].PrivilegedVia[0] != "Global Administrator" || got[1].Privileged || got[1].Enabled || got[1].Kind != "guest" {
+		t.Fatalf("accounts: %+v", got)
+	}
+	// the next run within six hours doesn't sync again
+	cur, _ := m.GetConnector(context.Background(), meta.AllScope, c.ID)
+	got = nil
+	if err := sch.RunOnce(context.Background(), cur); err != nil || got != nil {
+		t.Fatalf("second run synced again: %v %d", err, len(got))
 	}
 }

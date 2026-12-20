@@ -92,6 +92,9 @@ type Server struct {
 	// GoogleIssuer overrides Google's OIDC issuer (tests).
 	GoogleIssuer string
 
+	entraClients sync.Map // settings -> *auth.Entra
+	relay        *authRelay
+
 	ssoMu         sync.Mutex
 	ssoClients    sync.Map // issuer|client|secret|scopes -> *auth.OIDC
 	discoverLimit *auth.Limiter
@@ -125,8 +128,11 @@ func New(cfg Config, m *meta.Meta, st store.EventStore, pipe *ingest.Pipeline, e
 		cfg.MaxBodyBytes = 64 << 20
 	}
 	s := &Server{Cfg: cfg, Meta: m, Store: st, Pipe: pipe, Engine: eng, Corr: corr, Notify: nd, Conns: conns, Sessions: sess,
-		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), discoverLimit: auth.NewLimiter(30, time.Minute), aiLimit: auth.NewLimiter(20, time.Minute),
+		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), discoverLimit: auth.NewLimiter(30, time.Minute), aiLimit: auth.NewLimiter(20, time.Minute), relay: newAuthRelay(),
 		mux: http.NewServeMux()}
+	if conns != nil {
+		conns.Identities = s.onDirectorySync
+	}
 	s.routes()
 	return s
 }
@@ -475,6 +481,9 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/ingest/collector", s.ingestCollector)
 	m.HandleFunc("POST /api/v1/collectors/heartbeat", s.collectorHeartbeat)
 	m.HandleFunc("POST /api/v1/collectors/scan-results", s.scanResults)
+	m.HandleFunc("GET /api/v1/collectors/auth-wait", s.collectorAuthWait)
+	m.HandleFunc("POST /api/v1/collectors/auth-result", s.collectorAuthResult)
+	m.HandleFunc("POST /api/v1/collectors/directory", s.collectorDirectory)
 	s.route("POST /api/v1/ingest/events", auth.PermIngest, s.ingestEvents)
 	s.route("POST /api/v1/tenants/{tenant}/ingest/events", auth.PermIngest, s.ingestEvents)
 	s.route("POST /api/v1/tenants/{tenant}/ingest/webhook/{source}", auth.PermIngest, s.ingestWebhook)
@@ -492,6 +501,7 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/tenants/{tenant}/dashboard", auth.PermDashboards, s.dashboard)
 	s.route("GET /api/v1/tenants/{tenant}/ndr", auth.PermDashboards, s.ndr)
 	s.route("GET /api/v1/tenants/{tenant}/identity", auth.PermDashboards, s.identity)
+	s.route("GET /api/v1/tenants/{tenant}/identities", auth.PermEventsRead, s.listIdentities)
 	s.route("GET /api/v1/tenants/{tenant}/sources", auth.PermSourcesRead, s.sources)
 	s.route("GET /api/v1/tenants/{tenant}/mitre", auth.PermAlertsRead, s.mitre)
 	s.route("GET /api/v1/tenants/{tenant}/entities/{kind}/{value}", auth.PermEventsRead, s.entity)
@@ -568,6 +578,8 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/ai/status", "", s.aiStatus)
 	s.route("POST /api/v1/tenants/{tenant}/incidents/{id}/ai-summary", auth.PermTriage, s.incidentAISummary)
 	s.route("POST /api/v1/tenants/{tenant}/ai/query", auth.PermEventsRead, s.aiQuery)
+	s.route("GET /api/v1/settings/entra", auth.PermPlatform, s.getEntraSettings)
+	s.route("PUT /api/v1/settings/entra", auth.PermPlatform, s.putEntraSettings)
 	s.route("GET /api/v1/settings/sso", auth.PermPlatform, s.getSSOSettings)
 	s.route("PUT /api/v1/settings/sso/google", auth.PermPlatform, s.putGoogleApp)
 	s.route("POST /api/v1/settings/sso/connections", auth.PermPlatform, s.createSSOConnection)

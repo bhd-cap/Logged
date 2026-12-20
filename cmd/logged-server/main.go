@@ -219,6 +219,7 @@ func run(demoMode bool, listen string) error {
 	if err := bootstrapAdmin(ctx, m); err != nil {
 		return err
 	}
+	srv.ApplyEntraDefaults(ctx) // an Entra app saved in Settings also reads client logs
 	if demoMode {
 		if srv.CVE == nil {
 			srv.CVE = demo.CVEStub{} // offline CVE data for the demo's devices

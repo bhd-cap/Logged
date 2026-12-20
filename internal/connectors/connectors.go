@@ -72,6 +72,7 @@ type Run struct {
 	Checkpoint string // read: previous; write: new checkpoint
 	Count      int
 	emit       func(tenant string, evs []schema.Event) error
+	identities func(ctx context.Context, tenant, source, directory string, ids []meta.Identity) error
 	unmapped   map[string]string
 	now        time.Time
 }
@@ -89,6 +90,18 @@ func (r *Run) Secret(k string) string { return r.Secrets[k] }
 
 // Now is the run start time.
 func (r *Run) Now() time.Time { return r.now }
+
+// SyncDirectory hands a complete account list for one directory to Logged
+// (tenant-scoped connectors only). Accounts not listed are removed.
+func (r *Run) SyncDirectory(ctx context.Context, source, directory string, ids []meta.Identity) error {
+	if r.Conn.TenantID == "" {
+		return errors.New("directory sync needs a connector for one client")
+	}
+	if r.identities == nil {
+		return nil
+	}
+	return r.identities(ctx, r.Conn.TenantID, source, directory, ids)
+}
 
 // Emit routes and submits events. Events for provider-level connectors must carry AttrOrgID.
 func (r *Run) Emit(evs []schema.Event) error {
@@ -171,8 +184,12 @@ type Scheduler struct {
 	Submit Submitter
 	Parser *parse.Parser
 	HTTP   *http.Client
-	// Global defaults for provider apps (e.g. the MSSP's multi-tenant Entra app).
+	// Global defaults for provider apps (e.g. the MSSP's multi-tenant Entra
+	// app). Change them with SetDefaults once the scheduler runs.
 	Defaults map[string]map[string]string
+	// Identities receives directory syncs (Entra users and admin roles).
+	Identities func(ctx context.Context, tenant, source, directory string, ids []meta.Identity) error
+	defMu      sync.RWMutex
 
 	mu      sync.Mutex
 	running map[string]bool
@@ -183,6 +200,17 @@ type Scheduler struct {
 func NewScheduler(m *meta.Meta, submit Submitter, p *parse.Parser) *Scheduler {
 	return &Scheduler{Meta: m, Submit: submit, Parser: p, HTTP: &http.Client{Timeout: 60 * time.Second},
 		running: map[string]bool{}, trigger: make(chan string, 64), Defaults: map[string]map[string]string{}}
+}
+
+// SetDefaults replaces a connector type's default credentials.
+func (s *Scheduler) SetDefaults(typ string, v map[string]string) {
+	s.defMu.Lock()
+	defer s.defMu.Unlock()
+	if v == nil {
+		delete(s.Defaults, typ)
+		return
+	}
+	s.Defaults[typ] = v
 }
 
 // RunNow queues an immediate run.
@@ -251,13 +279,16 @@ func (s *Scheduler) RunOnce(ctx context.Context, c *meta.Connector) error {
 	if err != nil {
 		return err
 	}
+	s.defMu.RLock()
 	for k, v := range s.Defaults[c.Type] {
 		if secrets[k] == "" && c.Config[k] == "" {
 			secrets[k] = v
 		}
 	}
+	s.defMu.RUnlock()
 	rc := &Run{Conn: c, Secrets: secrets, HTTP: s.HTTP, Parser: s.Parser, Checkpoint: c.Checkpoint, unmapped: map[string]string{}, now: time.Now().UTC(),
-		emit: func(t string, evs []schema.Event) error { _, err := s.Submit(t, evs); return err }}
+		emit:       func(t string, evs []schema.Event) error { _, err := s.Submit(t, evs); return err },
+		identities: s.Identities}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	err = spec.New().Pull(cctx, rc)

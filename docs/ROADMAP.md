@@ -16,6 +16,8 @@ The goal is to consolidate the stack into one platform with the coverage of an "
 | Entra sign-in for staff and clients, RBAC, API keys, audit log | Done |
 | Email invitations (SMTP or Microsoft 365 Graph), local accounts with authenticator-app MFA ([USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md)) | Done |
 | Sign-in with Google Workspace, Okta and any OpenID Connect provider, per organisation, with email-first discovery and group-to-role mapping | Done |
+| Entra ID sign-in configured from the dashboard; on-premises Active Directory sign-in through the collector, with an authenticator code | Done |
+| Directory sync from Entra ID and Active Directory; privileged accounts raise incident scores | Done |
 | AI assistant (Claude, OpenRouter or local models): incident summaries and plain-English search ([AI.md](AI.md)) | Done |
 | Threat-intel feeds with a top-threats review, apply to all or chosen clients, automatic apply per feed or per threat ([THREAT_INTEL.md](THREAT_INTEL.md)) | Done |
 | OneVision summary API and the SIEM & NDR tab in OneVision | Done |

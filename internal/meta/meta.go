@@ -1039,3 +1039,91 @@ func (m *Meta) ListAssets(ctx context.Context, sc Scope, limit int) ([]Asset, er
 	err := m.Docs.List(ctx, sc, KAssets, ListQuery{OrderBy: "ts", Desc: true, Limit: limit}, &out)
 	return out, err
 }
+
+// ---------------------------------------------------------------------------
+// Directory accounts
+
+// IdentityID keys an account by client, directory and account.
+func IdentityID(tenant, source, directory, key string) string {
+	return hashSecret(strings.ToLower(tenant + "|" + source + "|" + directory + "|" + key))[:32]
+}
+
+// IdentityFilter narrows ListIdentities.
+type IdentityFilter struct {
+	Source     string
+	Directory  string
+	Privileged bool
+	Limit      int
+}
+
+// ListIdentities lists directory accounts.
+func (m *Meta) ListIdentities(ctx context.Context, sc Scope, f IdentityFilter) ([]Identity, error) {
+	q := ListQuery{Eq: map[string]any{}, OrderBy: "upn", Limit: f.Limit}
+	if f.Source != "" {
+		q.Eq["source"] = f.Source
+	}
+	if f.Directory != "" {
+		q.Eq["directory"] = f.Directory
+	}
+	if f.Privileged {
+		q.Eq["privileged"] = true
+	}
+	var out []Identity
+	err := m.Docs.List(ctx, sc, KIdentities, q, &out)
+	return out, err
+}
+
+// SyncIdentities replaces one directory's accounts for a client: accounts
+// in the list are upserted, accounts no longer listed are removed. It
+// returns how many were added, updated and removed.
+func (m *Meta) SyncIdentities(ctx context.Context, tenant, source, directory string, accounts []Identity) (added, updated, removed int, err error) {
+	sc := Scope{Tenants: []string{tenant}}
+	old, err := m.ListIdentities(ctx, sc, IdentityFilter{Source: source, Directory: directory})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	have := map[string]bool{}
+	for _, o := range old {
+		have[o.ID] = true
+	}
+	now := time.Now().UTC()
+	keep := map[string]bool{}
+	for i := range accounts {
+		a := accounts[i]
+		key := firstNonEmpty(a.ExternalID, a.UPN, a.SAM)
+		if key == "" {
+			continue
+		}
+		a.TenantID, a.Source, a.Directory, a.SyncedAt = tenant, source, directory, now
+		a.ID = IdentityID(tenant, source, directory, key)
+		if len(a.Groups) > 50 {
+			a.Groups = a.Groups[:50]
+		}
+		if err := m.Docs.Put(ctx, AllScope, KIdentities, a.ID, tenant, &a); err != nil {
+			return added, updated, removed, err
+		}
+		keep[a.ID] = true
+		if have[a.ID] {
+			updated++
+		} else {
+			added++
+		}
+	}
+	for _, o := range old {
+		if !keep[o.ID] {
+			if err := m.Docs.Delete(ctx, sc, KIdentities, o.ID); err == nil {
+				removed++
+			}
+		}
+	}
+	return added, updated, removed, nil
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, s := range v {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

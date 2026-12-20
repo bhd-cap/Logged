@@ -6,8 +6,9 @@ There are two separate jobs an identity system can do in Logged. Keep them apart
 
 | Job | What it means | Where it's set up |
 |---|---|---|
-| **Sign-in** | Who can open the Logged dashboard, and with which role | Entra ID, Google Workspace, Okta or another OpenID Connect provider, or a local Logged account with an authenticator app |
-| **Log source** | Whose sign-in and admin activity Logged *watches* for attacks | Connectors: Entra ID, Okta, Duo, Google Workspace, Cloudflare Access ([INTEGRATIONS.md](INTEGRATIONS.md#cloud-connectors)) |
+| **Sign-in** | Who can open the Logged dashboard, and with which role | Entra ID, on-premises Active Directory, Google Workspace, Okta or another OpenID Connect provider, or a local Logged account with an authenticator app |
+| **Log source** | Whose sign-in and admin activity Logged *watches* for attacks | Entra ID, Okta, Duo, Google Workspace and Cloudflare Access connectors ([INTEGRATIONS.md](INTEGRATIONS.md#cloud-connectors)); domain controller Security logs through the collector |
+| **Directory (identity source)** | Who exists, who is an admin, who is disabled or stale | Entra ID directory sync; Active Directory sync through the collector |
 
 A client can use Google Workspace for its own staff while its people sign in to Logged with a local account. Or BlackHawk staff can sign in with Entra while Logged watches a client's Okta.
 
@@ -85,7 +86,50 @@ If clients don't use Microsoft 365, local accounts with an authenticator are the
 
 ### Entra ID
 
-Entra ID is the main sign-in for BlackHawk staff and for clients on Microsoft 365. Setup is in [ENTRA_SETUP.md](ENTRA_SETUP.md). It covers app roles that map to Logged roles, per-client directory IDs, and optional automatic account creation on first sign-in.
+Entra ID is the main sign-in for BlackHawk staff and for clients on Microsoft 365. Set it up under **Settings → Sign-in → Microsoft Entra ID**: the application (client) ID, BlackHawk's directory (tenant) ID and a client secret of one multi-tenant app registration. `LOGGED_ENTRA_*` environment variables still work, and the dashboard settings take precedence.
+
+- **Clients sign in through the same app.** Add each client's Entra directory ID on its record (**Clients**). Optionally create accounts automatically on first sign-in with a default role.
+- **Roles.** App roles (`Logged.MSSP.*`, `Logged.Tenant.*`) set people's roles. Details are in [ENTRA_SETUP.md](ENTRA_SETUP.md).
+- **Client logs.** The same app reads a client's sign-ins, audit logs, Defender alerts and directory once a client admin consents. The consent link is shown in the panel.
+
+### Active Directory (on premises)
+
+Logged runs in the cloud and never connects to a client's domain controllers. Instead, the client's **on-site collector** checks the password:
+
+1. The person types their work email on the sign-in page. Logged sees that the domain belongs to an Active Directory connection and asks for their usual network password.
+2. Logged hands the password, over the collector's existing HTTPS connection, to one of the connection's collectors. The collector keeps a long-poll open for this. The password stays in memory for the seconds the check takes, and neither side writes it down.
+3. The collector does an LDAP bind as that person to a domain controller, over LDAPS or StartTLS. Plain LDAP is refused. It then reads their groups, nested ones included.
+4. AD's answer comes back. Locked-out, disabled, expired-password and must-change-password accounts get a message saying so.
+5. Logged links the account, applies the group-to-role mapping, and asks for an **authenticator code**. On a first sign-in, the person sets up an authenticator app right there. That step can be turned off per connection, but leave it on: a password alone is a weak lock on a portal on the internet.
+
+**Set it up** under **Settings → Sign-in → Add connection → Active Directory**:
+
+| Field | Example |
+|---|---|
+| Organization, email domains | Acme; `acme.com` (the domains people type) |
+| Domain controllers | `ldaps://dc01.corp.acme.com`, `ldaps://dc02.corp.acme.com` (tried in order) |
+| Base DN | `DC=corp,DC=acme,DC=com` |
+| Sign in as | `name@domain` (UPN, the default), `DOMAIN\name` (NetBIOS), or a DN template for other LDAP directories |
+| Internal CA certificate | The PEM of the CA behind the domain controllers' certificates, if it isn't publicly trusted. Typical with AD Certificate Services. |
+| Collectors | One or more of the client's collectors that can reach the domain controllers on TCP 636 (or 389 with StartTLS) |
+| Group to role mapping | AD group names such as `Logged-Admins` → Client admin. The highest mapped role applies at every sign-in, and matching people get an account without an invitation. |
+
+**Rules and limits:**
+
+- **Domain controller certificates.** They need a certificate the collector trusts: one from AD CS with the CA pasted in, or a public one. "Don't verify the certificate" exists for testing only.
+- **Break-glass accounts.** An account with a Logged password on an AD domain is checked against that password, not AD.
+- **Collectors must be online.** If no listed collector is online, sign-in says the directory can't be reached. List two collectors for resilience.
+- **One server.** The collector's long-poll and the sign-in must reach the same Logged server. That's true for the standard single-server deployment. With several replicas, send collector traffic to one of them.
+- **First-use enrollment.** Whoever first signs in with a correct password sets up the authenticator. Invite people, or sign them in once while you watch, if that matters. **Reset sign-in** on the user (Settings → Users) clears their authenticator, so they set up a new one at their next sign-in, and emails them.
+
+### Identity sources (directory sync)
+
+Directory sync tells Logged who exists in each client's directory, who is an admin, and who is disabled or unused. The Identity page shows these accounts, and incidents that involve an admin score higher ([DETECTIONS.md](DETECTIONS.md#privileged-accounts)).
+
+- **Entra ID.** The Entra ID connector syncs users and admin roles every 6 hours ("directory" in its *Collect* list, on by default for new connectors). It needs `Directory.Read.All`. Last sign-in times need Entra ID P1 and `AuditLog.Read.All`; without them the sync still runs, without that field.
+- **Active Directory.** On the AD connection, turn on **Directory sync** and enter a read-only service account (a DN or `name@domain`) and its password. The password is encrypted at rest and sent only to the collector. The first collector listed reads every user and the built-in admin groups (Domain Admins, Enterprise Admins and others, nested membership included) every 6 hours. The connection shows when it last synced and how many accounts it found. A plain domain user can read all of this by default.
+
+Both work alongside the logs: domain controller Security events (logons 4624/4625, lockouts 4740, group changes 4728/4732/4756) still reach Logged through the collector as before.
 
 ### Duo
 
@@ -160,5 +204,9 @@ Separately from sign-in, the **Google Workspace** connector (Reports API: sign-i
 | `POST /api/v1/invites/lookup`, `POST /api/v1/invites/accept` | public, rate-limited | Used by the `/invite` page. The token travels in the request body, never the URL. |
 | `GET /api/v1/settings/sso`, `PUT …/sso/google`, `POST/PUT/DELETE …/sso/connections/{id}` | BlackHawk admins | Google app and single sign-on connections |
 | `GET /api/v1/sso/connections` | user admins | Connections they can invite people to (their own organisation's) |
-| `POST /auth/discover` | public, rate-limited | `{email}` → `{method: "sso"\|"entra"\|"local"\|"none", url?}`, per domain |
+| `POST /auth/discover` | public, rate-limited | `{email}` → `{method: "sso"\|"entra"\|"password"\|"local"\|"none", url?, name?}`, per domain (`password` = Active Directory) |
+| `POST /auth/local` | public, rate-limited | `{email, password, code?}`: Logged passwords, and Active Directory passwords for AD domains; answers `mfa_required` or `mfa_enroll` (with the authenticator secret) when a code is needed |
+| `GET/PUT /api/v1/settings/entra` | BlackHawk admins | BlackHawk's Entra app |
+| `GET /api/v1/tenants/{c}/identities?privileged=1&q=` | event search | Directory accounts with counts |
+| `GET /api/v1/collectors/auth-wait`, `POST …/auth-result`, `POST …/directory` | collector token | The collector's side of AD sign-in and directory sync |
 | `GET /auth/sso/login?conn=<id>\|google&hint=&return=`, `GET /auth/sso/callback` | public | The sign-in redirect and its return |

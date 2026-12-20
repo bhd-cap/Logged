@@ -202,6 +202,7 @@ export interface Incident {
   base_severity?: number;
   severity_override?: number;
   host_risk?: HostRisk[];
+  privileged?: { user: string; via?: string[]; source: string; stale?: boolean; disabled?: boolean }[];
   cves?: string[];
 }
 

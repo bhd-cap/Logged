@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bhd-cap/logged/internal/auth"
+	"github.com/bhd-cap/logged/internal/directory"
 	"github.com/bhd-cap/logged/internal/meta"
 )
 
@@ -41,6 +42,20 @@ type ssoConnection struct {
 	DefaultRole string            `json:"default_role,omitempty"`
 	Enabled     bool              `json:"enabled"`
 	CreatedAt   time.Time         `json:"created_at"`
+
+	// Active Directory (type "ad"): passwords are checked by the client's
+	// on-site collectors with an LDAP bind to a domain controller.
+	LDAP         *directory.Config `json:"ldap,omitempty"`
+	CollectorIDs []string          `json:"collector_ids,omitempty"`
+	MFAOptional  bool              `json:"mfa_optional,omitempty"` // default: an authenticator code is required
+	// Directory sync with a read-only service account (identity source).
+	SyncEnabled   bool      `json:"sync_enabled,omitempty"`
+	SyncBindDN    string    `json:"sync_bind_dn,omitempty"`
+	SyncSecretEnc string    `json:"sync_secret_enc,omitempty"`
+	SyncVersion   int       `json:"sync_version,omitempty"`
+	SyncAt        time.Time `json:"sync_at,omitzero"`
+	SyncCount     int       `json:"sync_count,omitempty"`
+	SyncError     string    `json:"sync_error,omitempty"`
 }
 
 type ssoSettings struct {
@@ -353,12 +368,16 @@ func (s *Server) discoverSignIn(w http.ResponseWriter, r *http.Request) {
 	domain := emailDomain(email)
 	ret := auth.SafeReturn(b.Return)
 	st := s.loadSSO(r.Context())
+	if c := st.forDomain(domain); c != nil && c.Type == "ad" {
+		writeJSON(w, 200, map[string]any{"method": "password", "name": c.Name, "type": "ad"})
+		return
+	}
 	if c := st.forDomain(domain); c != nil && (c.Type != "google" || st.GoogleClientID != "") {
 		writeJSON(w, 200, map[string]any{"method": "sso", "name": c.Name, "type": c.Type,
 			"url": "/auth/sso/login?" + url.Values{"conn": {c.ID}, "hint": {email}, "return": {ret}}.Encode()})
 		return
 	}
-	entra := s.Entra != nil && s.Entra.Cfg.Enabled()
+	entra := s.entra(r.Context()) != nil
 	entraURL := "/auth/login?" + url.Values{"hint": {email}, "return": {ret}}.Encode()
 	if entra {
 		if ts, err := s.Meta.ListTenants(r.Context(), meta.AllScope); err == nil {
@@ -386,7 +405,10 @@ func (s *Server) discoverSignIn(w http.ResponseWriter, r *http.Request) {
 func (c ssoConnection) public() map[string]any {
 	return map[string]any{"id": c.ID, "type": c.Type, "name": c.Name, "tenant_id": c.TenantID, "domains": c.Domains, "issuer": c.Issuer,
 		"client_id": c.ClientID, "secret_set": c.SecretEnc != "", "scopes": c.Scopes, "role_map": c.RoleMap, "allow_jit": c.AllowJIT,
-		"default_role": c.DefaultRole, "enabled": c.Enabled, "created_at": c.CreatedAt}
+		"default_role": c.DefaultRole, "enabled": c.Enabled, "created_at": c.CreatedAt,
+		"ldap": c.LDAP, "collector_ids": c.CollectorIDs, "mfa_optional": c.MFAOptional,
+		"sync_enabled": c.SyncEnabled, "sync_bind_dn": c.SyncBindDN, "sync_secret_set": c.SyncSecretEnc != "",
+		"sync_at": c.SyncAt, "sync_count": c.SyncCount, "sync_error": c.SyncError}
 }
 
 // GET /settings/sso
@@ -456,6 +478,12 @@ type ssoBody struct {
 	AllowJIT     bool              `json:"allow_jit"`
 	DefaultRole  string            `json:"default_role"`
 	Enabled      *bool             `json:"enabled"`
+	LDAP         *directory.Config `json:"ldap"`
+	CollectorIDs []string          `json:"collector_ids"`
+	MFAOptional  bool              `json:"mfa_optional"`
+	SyncEnabled  bool              `json:"sync_enabled"`
+	SyncBindDN   string            `json:"sync_bind_dn"`
+	SyncPassword string            `json:"sync_password"`
 }
 
 // validIssuer: https, or http only on this machine (development and tests).
@@ -474,8 +502,8 @@ func validIssuer(raw string) error {
 }
 
 func (s *Server) applySSOBody(ctx context.Context, st *ssoSettings, c *ssoConnection, b ssoBody) error {
-	if b.Type != "google" && b.Type != "okta" && b.Type != "oidc" {
-		return errf(400, "type must be google, okta or oidc")
+	if b.Type != "google" && b.Type != "okta" && b.Type != "oidc" && b.Type != "ad" {
+		return errf(400, "type must be google, okta, oidc or ad")
 	}
 	b.Name = strings.TrimSpace(b.Name)
 	if b.Name == "" || len(b.Name) > 80 {
@@ -529,6 +557,9 @@ func (s *Server) applySSOBody(ctx context.Context, st *ssoSettings, c *ssoConnec
 	c.Type, c.Name, c.TenantID, c.Domains, c.RoleMap, c.AllowJIT, c.DefaultRole = b.Type, b.Name, b.TenantID, domains, b.RoleMap, b.AllowJIT, b.DefaultRole
 	if b.Enabled != nil {
 		c.Enabled = *b.Enabled
+	}
+	if b.Type == "ad" {
+		return s.applyADBody(ctx, c, b)
 	}
 	if b.Type == "google" {
 		if st.GoogleClientID == "" {
@@ -672,4 +703,51 @@ func (s *Server) ssoForUser(ctx context.Context, u *meta.User, want string) (*ss
 		return nil, errf(400, "%s doesn't sign in %s addresses", c.Name, domain)
 	}
 	return c, nil
+}
+
+// applyADBody checks an Active Directory connection.
+func (s *Server) applyADBody(ctx context.Context, c *ssoConnection, b ssoBody) error {
+	if b.LDAP == nil {
+		return errf(400, "enter the domain controllers")
+	}
+	cfg := *b.LDAP
+	for i, u := range cfg.URLs {
+		cfg.URLs[i] = strings.TrimSpace(u)
+	}
+	cfg.URLs = slices.DeleteFunc(cfg.URLs, func(u string) bool { return u == "" })
+	if err := cfg.Validate(); err != nil {
+		return errf(400, "%v", err)
+	}
+	if len(b.CollectorIDs) == 0 || len(b.CollectorIDs) > 20 {
+		return errf(400, "choose the collectors that can reach the domain controllers")
+	}
+	for _, id := range b.CollectorIDs {
+		col, err := s.Meta.GetCollector(ctx, meta.AllScope, id)
+		if err != nil {
+			return errf(400, "unknown collector %q", id)
+		}
+		if c.TenantID != "" && col.TenantID != c.TenantID {
+			return errf(400, "collector %s belongs to a different client", col.Name)
+		}
+	}
+	c.LDAP, c.CollectorIDs, c.MFAOptional = &cfg, b.CollectorIDs, b.MFAOptional
+	c.Issuer, c.ClientID, c.SecretEnc, c.Scopes = "", "", "", ""
+	// directory sync (needs a read-only service account)
+	syncChanged := c.SyncEnabled != b.SyncEnabled || c.SyncBindDN != strings.TrimSpace(b.SyncBindDN) || b.SyncPassword != ""
+	c.SyncEnabled, c.SyncBindDN = b.SyncEnabled, strings.TrimSpace(b.SyncBindDN)
+	if b.SyncPassword != "" {
+		c.SyncSecretEnc = s.Meta.Crypter().Encrypt([]byte(b.SyncPassword))
+	}
+	if c.SyncEnabled {
+		if c.TenantID == "" {
+			return errf(400, "directory sync is for client directories")
+		}
+		if c.SyncBindDN == "" || c.SyncSecretEnc == "" {
+			return errf(400, "directory sync needs a read-only service account and its password")
+		}
+	}
+	if syncChanged || c.SyncVersion == 0 {
+		c.SyncVersion++ // collectors pick up the change at their next heartbeat
+	}
+	return nil
 }

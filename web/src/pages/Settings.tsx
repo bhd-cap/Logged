@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { api, useApi } from '../lib/api';
 import { useSession } from '../lib/session';
-import { ago, bytes, compact, stamp, titleCase } from '../lib/format';
+import { ago, bytes, compact, stamp, titleCase, validTime } from '../lib/format';
 import { PageHead } from '../components/Shell';
 import { Intel } from './Intel';
 import { resetAssistant } from '../components/assistant';
@@ -140,7 +140,7 @@ function Users() {
         { key: 'last_login', label: 'Last sign-in', render: (u) => <span className="text-ink-2">{ago(u.last_login)}</span> },
         { key: 'x', label: '', render: (u) => u.id !== me?.principal.id && can('users:write') && (
           <div className="flex justify-end gap-1">
-            {!u.disabled && (u.invite_pending || signInLabel(u, conns).startsWith('Password')) && (
+            {!u.disabled && (u.invite_pending || signInLabel(u, conns).startsWith('Password') || (u.mfa && conns.some((c) => c.type === 'ad' && 'sso:' + c.id === u.sign_in))) && (
               <Button kind="quiet" onClick={() => resend(u)}>{u.invite_pending ? 'Resend invitation' : 'Reset sign-in'}</Button>
             )}
             <Button kind="quiet" onClick={async () => { await api(`/api/v1/users/${u.id}`, { method: 'PATCH', body: { disabled: !u.disabled } }); reload(); }}>{u.disabled ? 'Enable' : 'Disable'}</Button>
@@ -235,24 +235,40 @@ function Email() {
   );
 }
 
-const SSO_TYPES = [{ value: 'google', label: 'Google Workspace' }, { value: 'okta', label: 'Okta' }, { value: 'oidc', label: 'Other OpenID Connect' }];
+const SSO_TYPES = [{ value: 'ad', label: 'Active Directory' }, { value: 'google', label: 'Google Workspace' }, { value: 'okta', label: 'Okta' }, { value: 'oidc', label: 'Other OpenID Connect' }];
 
 function ConnectionEditor({ c, google, redirect, onClose, onDone }: { c: any | null; google: boolean; redirect: string; onClose: () => void; onDone: () => void }) {
   const { me } = useSession();
   const tenants = me?.tenants ?? [];
   const [v, setV] = useState({
-    type: c?.type ?? (google ? 'google' : 'okta'), name: c?.name ?? '', tenant_id: c?.tenant_id ?? '', domains: (c?.domains ?? []).join(', '),
+    type: c?.type ?? 'ad', name: c?.name ?? '', tenant_id: c?.tenant_id ?? '', domains: (c?.domains ?? []).join(', '),
     issuer: c?.issuer ?? '', client_id: c?.client_id ?? '', client_secret: '', scopes: c?.scopes ?? '',
     allow_jit: c?.allow_jit ?? false, default_role: c?.default_role ?? '', enabled: c?.enabled ?? true,
   });
+  const [ad, setAd] = useState({
+    urls: (c?.ldap?.urls ?? []).join('\n'), base_dn: c?.ldap?.base_dn ?? '', bind_as: c?.ldap?.bind_as || 'upn', netbios: c?.ldap?.netbios ?? '',
+    dn_template: c?.ldap?.dn_template ?? '', start_tls: c?.ldap?.start_tls ?? false, ca_cert: c?.ldap?.ca_cert ?? '', skip_verify: c?.ldap?.skip_verify ?? false,
+    collector_ids: (c?.collector_ids ?? []) as string[], mfa_optional: c?.mfa_optional ?? false,
+    sync_enabled: c?.sync_enabled ?? false, sync_bind_dn: c?.sync_bind_dn ?? '', sync_password: '',
+  });
+  const { data: cols } = useApi<{ collectors: { collector: any; status: string }[] }>('/api/v1/collectors');
+  const orgCollectors = (cols?.collectors ?? []).filter((x) => !v.tenant_id || x.collector.tenant_id === v.tenant_id);
+  const setA = (k: string, x: any) => setAd({ ...ad, [k]: x });
   const [maps, setMaps] = useState<[string, string][]>(Object.entries(c?.role_map ?? {}));
   const [busy, setBusy] = useState(false);
   const roles = (v.tenant_id ? ROLES.slice(3) : ROLES.slice(0, 3)).map(([k, l]) => ({ value: k, label: l }));
   const set = (k: string, x: any) => setV({ ...v, [k]: x });
   const save = async () => {
     setBusy(true);
-    const body = { ...v, domains: v.domains.split(/[,\s]+/).filter(Boolean), role_map: Object.fromEntries(maps.filter(([g]) => g.trim())),
+    const body: any = { ...v, domains: v.domains.split(/[,\s]+/).filter(Boolean), role_map: Object.fromEntries(maps.filter(([g]) => g.trim())),
       default_role: v.allow_jit ? v.default_role || roles[roles.length - 1].value : '' };
+    if (v.type === 'ad') {
+      Object.assign(body, {
+        ldap: { urls: ad.urls.split(/[\s,]+/).filter(Boolean), base_dn: ad.base_dn, bind_as: ad.bind_as, netbios: ad.netbios, dn_template: ad.dn_template,
+          start_tls: ad.start_tls, ca_cert: ad.ca_cert, skip_verify: ad.skip_verify },
+        collector_ids: ad.collector_ids, mfa_optional: ad.mfa_optional, sync_enabled: ad.sync_enabled, sync_bind_dn: ad.sync_bind_dn, sync_password: ad.sync_password,
+      });
+    }
     try {
       if (c) await api(`/api/v1/settings/sso/connections/${c.id}`, { method: 'PUT', body });
       else await api('/api/v1/settings/sso/connections', { method: 'POST', body });
@@ -270,11 +286,53 @@ function ConnectionEditor({ c, google, redirect, onClose, onDone }: { c: any | n
       <div><Segmented label="Provider" value={v.type} onChange={(x) => set('type', x)} options={SSO_TYPES} /></div>
       {v.type === 'google' && !google && <p className="text-[13px] text-sev-medium">Set up BlackHawk's Google app above first.</p>}
       <div className="grid sm:grid-cols-2 gap-3">
-        <Field label="Name" hint="Shown on the sign-in page and in invitations."><Input value={v.name} placeholder="Acme Okta" onChange={(e) => set('name', e.target.value)} /></Field>
+        <Field label="Name" hint="Shown on the sign-in page and in invitations."><Input value={v.name} placeholder={v.type === 'ad' ? 'Acme Active Directory' : v.type === 'google' ? 'Acme Google' : 'Acme Okta'} onChange={(e) => set('name', e.target.value)} /></Field>
         <Field label="Organization"><Select value={v.tenant_id} onChange={(x) => setV({ ...v, tenant_id: x, default_role: '' })} options={[{ value: '', label: 'BlackHawk Data (staff)' }, ...tenants.map((t) => ({ value: t.ID, label: t.Name }))]} /></Field>
       </div>
       <Field label="Email domains" hint="People with these addresses are sent to this provider from the sign-in page, and only they can use it."><Input value={v.domains} placeholder="acme.com, acme.co.uk" onChange={(e) => set('domains', e.target.value)} /></Field>
-      {v.type !== 'google' && <>
+      {v.type === 'ad' && <>
+        <p className="text-[12.5px] text-ink-3">The client's on-site collectors check passwords against its domain controllers, so nothing needs to be opened to the internet. Choose collectors on a network that reaches the domain controllers on port 636 (LDAPS) or 389 (StartTLS).</p>
+        <Field label="Domain controllers" hint="One per line, tried in order: ldaps://dc01.corp.example.com, or ldap://… with StartTLS below.">
+          <Textarea rows={2} className="font-mono" value={ad.urls} placeholder={'ldaps://dc01.corp.example.com\nldaps://dc02.corp.example.com'} onChange={(e) => setA('urls', e.target.value)} />
+        </Field>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Base DN"><Input className="font-mono" value={ad.base_dn} placeholder="DC=corp,DC=example,DC=com" onChange={(e) => setA('base_dn', e.target.value)} /></Field>
+          <Field label="Sign in as">
+            <Select value={ad.bind_as} onChange={(x) => setA('bind_as', x)} options={[{ value: 'upn', label: 'name@domain (UPN)' }, { value: 'netbios', label: 'DOMAIN\\name' }, { value: 'dn', label: 'DN template (other LDAP)' }]} />
+          </Field>
+        </div>
+        {ad.bind_as === 'netbios' && <Field label="NetBIOS domain"><Input className="font-mono" value={ad.netbios} placeholder="CORP" onChange={(e) => setA('netbios', e.target.value)} /></Field>}
+        {ad.bind_as === 'dn' && <Field label="DN template" hint="{user} is the part of the email before @."><Input className="font-mono" value={ad.dn_template} placeholder="uid={user},ou=people,dc=example,dc=com" onChange={(e) => setA('dn_template', e.target.value)} /></Field>}
+        <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={ad.start_tls} onChange={(e) => setA('start_tls', e.target.checked)} /> Use StartTLS on ldap:// URLs</label>
+        <Field label="Internal CA certificate (optional)" hint="PEM of the CA that issued the domain controllers' certificates, if it isn't publicly trusted.">
+          <Textarea rows={2} className="font-mono" value={ad.ca_cert} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => setA('ca_cert', e.target.value)} />
+        </Field>
+        <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={ad.skip_verify} onChange={(e) => setA('skip_verify', e.target.checked)} /> Don't verify the certificate <span className="text-sev-high">(testing only)</span></label>
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="text-[13px] text-ink-2 mb-1">Collectors that check passwords</legend>
+          {orgCollectors.length === 0 && <p className="text-[12.5px] text-ink-3">{v.tenant_id ? 'This client has no collectors yet. Add one under Data sources.' : 'Choose an organization first.'}</p>}
+          {orgCollectors.map(({ collector: col, status }) => (
+            <label key={col.id} className="flex items-center gap-2 text-[13.5px]">
+              <input type="checkbox" checked={ad.collector_ids.includes(col.id)} onChange={(e) => setA('collector_ids', e.target.checked ? [...ad.collector_ids, col.id] : ad.collector_ids.filter((x) => x !== col.id))} />
+              {col.name}{col.site ? `, ${col.site}` : ''} <Status s={status} />
+            </label>
+          ))}
+          <span className="text-[12px] text-ink-3">The first one chosen also runs the directory sync.</span>
+        </fieldset>
+        <label className="flex items-start gap-2 text-[13.5px]"><input type="checkbox" className="mt-1" checked={!ad.mfa_optional} onChange={(e) => setA('mfa_optional', !e.target.checked)} />
+          <span>Require an authenticator code<span className="block text-[12.5px] text-ink-3">People set up an authenticator app at their first sign-in. Strongly recommended: a password alone is a weak lock on a portal on the internet.</span></span></label>
+        <fieldset className="flex flex-col gap-2 rounded border border-line p-3">
+          <legend className="text-[13px] px-1">Directory sync (identity source)</legend>
+          <label className="flex items-start gap-2 text-[13.5px]"><input type="checkbox" className="mt-1" checked={ad.sync_enabled} onChange={(e) => setA('sync_enabled', e.target.checked)} />
+            <span>Read users and admin groups every 6 hours<span className="block text-[12.5px] text-ink-3">Marks members of Domain Admins, Enterprise Admins and other built-in admin groups (nested groups included) as privileged. Incidents involving them score higher.</span></span></label>
+          {ad.sync_enabled && <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Read-only service account" hint="A DN or name@domain with default read access."><Input className="font-mono" value={ad.sync_bind_dn} placeholder="svc-logged@corp.example.com" onChange={(e) => setA('sync_bind_dn', e.target.value)} /></Field>
+            <Field label="Its password" hint={c?.sync_secret_set ? 'Saved. Leave blank to keep it.' : undefined}><Input type="password" autoComplete="new-password" value={ad.sync_password} onChange={(e) => setA('sync_password', e.target.value)} /></Field>
+          </div>}
+          {c?.sync_at && validTime(c.sync_at) && <p className="text-[12.5px] text-ink-3">{c.sync_error ? <span className="text-sev-critical">Last sync failed: {c.sync_error}</span> : `Last sync ${ago(c.sync_at)}: ${c.sync_count} accounts.`}</p>}
+        </fieldset>
+      </>}
+      {v.type !== 'google' && v.type !== 'ad' && <>
         <Field label="Issuer URL" hint={v.type === 'okta' ? 'Your Okta address, such as https://acme.okta.com, or a custom authorization server such as https://acme.okta.com/oauth2/default.' : "The provider's OpenID Connect issuer. Logged reads /.well-known/openid-configuration from it."}>
           <Input value={v.issuer} placeholder={v.type === 'okta' ? 'https://acme.okta.com' : 'https://sso.example.com'} onChange={(e) => set('issuer', e.target.value)} />
         </Field>
@@ -289,7 +347,7 @@ function ConnectionEditor({ c, google, redirect, onClose, onDone }: { c: any | n
       {v.type !== 'google' && (
         <fieldset className="flex flex-col gap-2">
           <legend className="text-[13px] text-ink-2 mb-1">Group to role mapping (optional)</legend>
-          <p className="text-[12.5px] text-ink-3">When someone's groups match, they get the highest mapped role at every sign-in, and an account is created if needed. {v.type === 'okta' ? 'In Okta, add a groups claim to the app (Sign On, OpenID Connect ID Token) filtered to these groups.' : 'The provider must send a "groups" claim in the ID token.'}</p>
+          <p className="text-[12.5px] text-ink-3">When someone's groups match, they get the highest mapped role at every sign-in, and an account is created if needed. {v.type === 'okta' ? 'In Okta, add a groups claim to the app (Sign On, OpenID Connect ID Token) filtered to these groups.' : v.type === 'ad' ? 'Use AD group names (CN), such as Logged-Admins; nested membership counts.' : 'The provider must send a "groups" claim in the ID token.'}</p>
           {maps.map(([g, r], i) => (
             <div key={i} className="flex gap-2">
               <Input aria-label="Group name" className="flex-1" value={g} placeholder="Logged-Admins" onChange={(e) => setMaps(maps.map((m, j) => (j === i ? [e.target.value, m[1]] : m)))} />
@@ -305,6 +363,43 @@ function ConnectionEditor({ c, google, redirect, onClose, onDone }: { c: any | n
   );
 }
 
+function EntraApp() {
+  const { data, reload } = useApi<any>('/api/v1/settings/entra');
+  const [v, setV] = useState<any>(null);
+  if (!data) return null;
+  const c = v ?? { client_id: data.client_id ?? '', provider_tenant_id: data.provider_tenant_id ?? '', client_secret: '' };
+  const set = (k: string, x: string) => setV({ ...c, [k]: x });
+  const save = async (body: any, msg: string) => {
+    try { await api('/api/v1/settings/entra', { method: 'PUT', body }); toast(msg); setV(null); reload(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return (
+    <Panel title="Microsoft Entra ID" aside={data.source === 'environment' ? <Status s="active" label="Set by server environment" /> : data.source ? <Status s="active" label="Set up" /> : <Status s="pending" label="Not set up" />}>
+      <div className="max-w-[760px] flex flex-col gap-3">
+        <p className="text-[13px] text-ink-2">One multi-tenant app in BlackHawk's Entra tenant signs in BlackHawk staff and the users of every client listed below, and reads client sign-in, audit and directory data through Microsoft Graph after a client admin consents. Register it under Entra ID, App registrations, with <span className="text-ink">Accounts in any organizational directory</span>, and add this web redirect URI:</p>
+        <Copyable value={data.redirect_uri} />
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Field label="Application (client) ID"><Input className="font-mono" value={c.client_id} onChange={(e) => set('client_id', e.target.value)} /></Field>
+          <Field label="BlackHawk directory (tenant) ID"><Input className="font-mono" value={c.provider_tenant_id} onChange={(e) => set('provider_tenant_id', e.target.value)} /></Field>
+          <Field label="Client secret" hint={data.secret_set && data.source === 'settings' ? 'Saved. Leave blank to keep it.' : undefined}><Input type="password" autoComplete="new-password" value={c.client_secret} onChange={(e) => set('client_secret', e.target.value)} /></Field>
+        </div>
+        <div className="flex gap-2">
+          <Button kind="primary" onClick={() => save(c, 'Microsoft Entra ID saved')}>Save Entra app</Button>
+          {data.source === 'settings' && <Button kind="quiet" onClick={() => confirm('Remove the Entra app? Microsoft sign-in stops for everyone using it.') && save({ client_id: '' }, 'Entra app removed')}>Remove</Button>}
+        </div>
+        {data.client_id && <p className="text-[12.5px] text-ink-3">Client admin consent link: <span className="font-mono text-ink-2 break-all">https://login.microsoftonline.com/organizations/adminconsent?client_id={data.client_id}</span></p>}
+        <div>
+          <h3 className="text-[13px] text-ink-2 mb-1">Clients signing in with Entra</h3>
+          {(data.clients ?? []).length === 0 ? <p className="text-[12.5px] text-ink-3">None yet. Add a client's Entra directory ID on its record under Clients.</p> : (
+            <ul className="text-[13px] flex flex-col gap-0.5">
+              {data.clients.map((t: any) => <li key={t.id}>{t.name} <span className="text-ink-3 font-mono text-[12px]">{t.directories.join(', ')}</span>{t.allow_jit && <span className="text-ink-3">, accounts created on first sign-in</span>}</li>)}
+            </ul>
+          )}
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
 function SignIn() {
   const { tenantName } = useSession();
   const { data, reload } = useApi<any>('/api/v1/settings/sso');
@@ -314,6 +409,7 @@ function SignIn() {
   const gid = g.client_id || data.google_client_id;
   return (
     <div className="flex flex-col gap-4">
+      <EntraApp />
       <Panel title="Google app" aside={data.google_client_id ? <Status s="active" label="Set up" /> : <Status s="pending" label="Not set up" />}>
         <div className="max-w-[720px] flex flex-col gap-3">
           <p className="text-[13px] text-ink-2">One Google OAuth client, owned by BlackHawk, signs in people from every Google Workspace organization you add below. In Google Cloud console, create an OAuth client of type <span className="text-ink">Web application</span>, make the consent screen <span className="text-ink">External</span> so other Workspace domains can use it, and add this redirect URI:</p>
@@ -330,7 +426,7 @@ function SignIn() {
       <Panel title="Single sign-on" aside={<Button kind="primary" onClick={() => setEdit('new')}>Add connection</Button>}>
         <p className="text-[13px] text-ink-2 mb-3 max-w-[96ch]">Each connection lets one organization's people sign in with their own identity provider. They type their work email on the sign-in page and are sent to it; invitations for those domains use it too. Microsoft Entra ID is set up separately (Clients, Entra directory IDs).</p>
         <Table rows={data.connections} onRow={(c) => setEdit(c)} empty={<Empty title="No connections yet">Add Google Workspace for a client on Google, or Okta for a client on Okta.</Empty>} cols={[
-          { key: 'name', label: 'Connection', render: (c) => <div>{c.name}<div className="text-[12px] text-ink-3">{SSO_TYPES.find((t) => t.value === c.type)?.label}</div></div> },
+          { key: 'name', label: 'Connection', render: (c) => <div>{c.name}<div className="text-[12px] text-ink-3">{SSO_TYPES.find((t) => t.value === c.type)?.label}{c.sync_enabled && c.sync_count ? `, ${c.sync_count} accounts synced` : ''}</div></div> },
           { key: 'tenant_id', label: 'Organization', render: (c) => (c.tenant_id ? tenantName(c.tenant_id) : 'BlackHawk Data') },
           { key: 'domains', label: 'Domains', render: (c) => c.domains.join(', ') },
           { key: 'jit', label: 'New people', render: (c) => <span className="text-ink-2">{c.allow_jit ? `Created as ${roleName(c.default_role)}` : Object.keys(c.role_map ?? {}).length ? 'By group' : 'Invitation only'}</span> },

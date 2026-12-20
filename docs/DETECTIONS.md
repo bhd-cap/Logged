@@ -137,6 +137,7 @@ The API equivalents:
 | Alerts beyond the second | +1 each, up to +5 |
 | First and last tactic at least four kill-chain stages apart | +5 |
 | Host risk (below) | up to +20 |
+| A privileged directory account is involved (below) | +10 |
 
 The score is capped at 100. An incident's severity is the highest its alerts reported, raised to high at a score of 65 and to critical at 85. If the risk goes away (a vulnerability is fixed), the severity comes back down. When an analyst sets the severity by hand, scoring never changes it again.
 
@@ -158,3 +159,15 @@ These add up to 20 per host and 20 per incident.
 - Open incidents are re-scored whenever a scan finishes, findings are imported, or a finding is accepted, fixed or reopened. An incident can therefore move up the queue after the fact, when a scan discovers that the host under attack is vulnerable.
 - Accepted risks still count: an attack on a host with an accepted known-exploited CVE is exactly when that acceptance needs revisiting. The panel shows how many of the findings were accepted.
 - The fleet **Incident queue** and the Incidents page list incidents highest score first. The Incidents page can switch to most recent.
+
+### Privileged accounts
+
+Logged keeps each client's directory accounts in sync: Entra ID users with their admin roles, and Active Directory users with their admin-group membership (nested groups included). See [USERS_AND_SIGNIN.md](USERS_AND_SIGNIN.md#identity-sources-directory-sync).
+
+When an incident involves a user who is privileged, it scores +10 and the account is listed on the incident, and in its summary, with what makes it privileged. The user can be written as `jdoe`, `CORP\jdoe` or `jdoe@corp.example.com`.
+
+- **Entra ID admin roles:** Global, Privileged Role, Privileged Authentication, Security, Exchange, SharePoint, User, Authentication, Application, Cloud Application, Conditional Access, Intune, Hybrid Identity, Helpdesk, Teams and Compliance Administrator.
+- **AD groups:** Domain Admins, Enterprise Admins, Schema Admins, Administrators, Account Operators, Backup Operators, Server Operators, Print Operators, DnsAdmins, Group Policy Creator Owners, Key Admins and Enterprise Key Admins.
+
+Accounts that are disabled in the directory but active in the logs, or unused for 90 days, are flagged. Each directory sync re-scores open incidents.
+

@@ -19,7 +19,7 @@ import (
 func (s *Server) authConfig(w http.ResponseWriter, r *http.Request) {
 	st := s.loadSSO(r.Context())
 	writeJSON(w, 200, map[string]any{
-		"entra":   s.Entra != nil && s.Entra.Cfg.Enabled(),
+		"entra":   s.entra(r.Context()) != nil,
 		"google":  st.googleReady(),
 		"sso":     slices.ContainsFunc(st.Connections, func(c ssoConnection) bool { return c.Enabled }),
 		"local":   s.Cfg.LocalLogin,
@@ -44,7 +44,8 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *meta.Us
 
 // GET /auth/login?return=/t/acme&hint=jane@client.com
 func (s *Server) loginEntra(w http.ResponseWriter, r *http.Request) {
-	if s.Entra == nil || !s.Entra.Cfg.Enabled() {
+	ent := s.entra(r.Context())
+	if ent == nil {
 		writeErr(w, 404, "Microsoft sign-in is not configured")
 		return
 	}
@@ -53,7 +54,7 @@ func (s *Server) loginEntra(w http.ResponseWriter, r *http.Request) {
 	if i := strings.LastIndexByte(hint, '@'); i > 0 {
 		domain = hint[i+1:]
 	}
-	u, flow := s.Entra.AuthURL(r.URL.Query().Get("return"), hint, domain)
+	u, flow := ent.AuthURL(r.URL.Query().Get("return"), hint, domain)
 	signed, err := s.Sessions.Sign(flow)
 	if err != nil {
 		writeErr(w, 500, "internal error")
@@ -69,7 +70,8 @@ func loginError(w http.ResponseWriter, r *http.Request, msg string) {
 
 // GET /auth/callback?code=…&state=…
 func (s *Server) callbackEntra(w http.ResponseWriter, r *http.Request) {
-	if s.Entra == nil {
+	ent := s.entra(r.Context())
+	if ent == nil {
 		writeErr(w, 404, "not configured")
 		return
 	}
@@ -88,7 +90,7 @@ func (s *Server) callbackEntra(w http.ResponseWriter, r *http.Request) {
 		loginError(w, r, "Invalid sign-in state. Please try again.")
 		return
 	}
-	id, err := s.Entra.Exchange(r.Context(), r.URL.Query().Get("code"), flow)
+	id, err := ent.Exchange(r.Context(), r.URL.Query().Get("code"), flow)
 	if err != nil {
 		slog.Warn("entra exchange failed", "err", err)
 		loginError(w, r, "Microsoft sign-in could not be verified.")
@@ -194,22 +196,27 @@ func domainAllowed(email string, domains []string) bool {
 
 // POST /auth/local {email, password} — break-glass accounts.
 func (s *Server) loginLocal(w http.ResponseWriter, r *http.Request) {
-	if !s.Cfg.LocalLogin {
-		writeErr(w, 404, "local sign-in disabled")
-		return
-	}
 	ip := clientIP(r, s.Cfg.TrustProxy)
 	if !s.loginLimit.Allow(ip) {
 		writeErr(w, 429, "too many attempts, wait a minute")
 		return
 	}
-	var body struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-		Code     string `json:"code"`
-	}
+	var body loginBody
 	if err := decode(r, &body); err != nil {
 		writeErr(w, 400, "invalid request")
+		return
+	}
+	body.Email = strings.ToLower(strings.TrimSpace(body.Email))
+	// Active Directory domains: the client's directory checks the password.
+	// A Logged password on the same address (a break-glass account) wins.
+	if c := s.adFor(r.Context(), body.Email); c != nil {
+		if u, err := s.Meta.UserByEmail(r.Context(), body.Email); err != nil || u.PasswordHash == "" {
+			s.loginAD(w, r, c, body, ip)
+			return
+		}
+	}
+	if !s.Cfg.LocalLogin {
+		writeErr(w, 404, "local sign-in disabled")
 		return
 	}
 	u, err := s.Meta.UserByEmail(r.Context(), body.Email)

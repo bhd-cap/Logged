@@ -177,7 +177,7 @@ func hashInvite(token string) string {
 
 // entraFor reports whether this user can sign in with Microsoft.
 func (s *Server) entraFor(ctx context.Context, u *meta.User) bool {
-	if s.Entra == nil || !s.Entra.Cfg.Enabled() {
+	if s.entra(ctx) == nil {
 		return false
 	}
 	if u.TenantID == "" {
@@ -225,6 +225,9 @@ func (s *Server) issueInvite(ctx context.Context, rc *reqCtx, u *meta.User, sign
 	if signIn == "local" && !s.Cfg.LocalLogin {
 		return nil, errf(400, "local sign-in is turned off (LOGGED_LOCAL_LOGIN); invite with Microsoft sign-in instead")
 	}
+	if sso != nil && sso.Type == "ad" {
+		u.TOTPSecretEnc, u.TOTPLastStep = "", 0 // they set up a new authenticator at their next sign-in
+	}
 	token, hash := newInviteToken()
 	u.InviteHash, u.InviteExpires, u.SignIn = hash, time.Now().UTC().Add(inviteTTL), signIn
 	u.InvitedBy = firstNonEmpty(rc.P.Name, rc.P.Email)
@@ -266,7 +269,7 @@ func ssoLabel(c *ssoConnection) string {
 	case "okta":
 		return "Okta"
 	}
-	return c.Name
+	return c.Name // Active Directory and other providers go by their connection name
 }
 
 func inviteMessage(u *meta.User, org, link, ssoName string) mailer.Message {
@@ -366,6 +369,9 @@ func (s *Server) lookupInvite(w http.ResponseWriter, r *http.Request) {
 		if c, err := s.ssoForUser(r.Context(), u, u.SignIn); err == nil {
 			out["sso_name"] = ssoLabel(c)
 			out["sso_url"] = "/auth/sso/login?" + url.Values{"conn": {c.ID}, "hint": {u.Email}, "return": {"/"}}.Encode()
+			if c.Type == "ad" { // the network password, typed on Logged's sign-in page
+				out["sso_url"] = "/login?" + url.Values{"email": {u.Email}}.Encode()
+			}
 		} else {
 			writeErr(w, 404, "This invitation's sign-in option was turned off. Ask your administrator for a new invitation.")
 			return

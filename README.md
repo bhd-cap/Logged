@@ -6,9 +6,9 @@ It has three parts:
 
 | Part | Runs where | What it does |
 |---|---|---|
-| **Collector** (`logged-collector`) | At the client site, in Docker or a Proxmox LXC | Receives syslog (UDP/TCP/TLS), NetFlow/IPFIX, HTTP and log files from local devices. Labels and filters them, buffers to disk when the WAN is down, and forwards compressed batches to the cloud. Scans the local network for vulnerabilities on a schedule. Reports its health to Zabbix. |
+| **Collector** (`logged-collector`) | At the client site, in Docker or a Proxmox LXC | Receives syslog (UDP/TCP/TLS), NetFlow/IPFIX, HTTP and log files from local devices. Labels and filters them, buffers to disk when the WAN is down, and forwards compressed batches to the cloud. Scans the local network for vulnerabilities on a schedule. Checks Active Directory passwords for sign-in and syncs the directory. Reports its health to Zabbix. |
 | **Server** (`logged-server`) | In the cloud, one per MSSP | Parses and normalises events from 20+ formats. Pulls from vendor APIs (SentinelOne, CrowdStrike, Huntress, NinjaOne, Check Point Harmony, Entra ID / Defender, Okta, Duo, Google Workspace, Cloudflare, Zabbix) and public threat-intel feeds. Runs detection rules and network analytics, correlates alerts into incidents, and stores everything per client with its own retention. |
-| **Dashboard** | Built into the server | Fleet watch board across clients, incidents, alerts, log search, network (NDR), identity, vulnerabilities, detection rules, data sources and settings. Staff and client users sign in with Entra ID, Google Workspace, Okta or another OpenID Connect provider, or with an invited Logged account and an authenticator app. |
+| **Dashboard** | Built into the server | Fleet watch board across clients, incidents, alerts, log search, network (NDR), identity, vulnerabilities, detection rules, data sources and settings. Staff and client users sign in with Entra ID, on-premises Active Directory (through the collector), Google Workspace, Okta or another OpenID Connect provider, or with an invited Logged account and an authenticator app. |
 
 It also exposes a REST API for XDR, SOAR and cloud platforms, and a summary API for the **BlackHawk OneVision** client portal. An optional AI assistant (Claude, OpenRouter or a local model) writes incident summaries and turns plain-English questions into searches.
 
