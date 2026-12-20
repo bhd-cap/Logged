@@ -1,0 +1,74 @@
+# Logged cloud stack: server + ClickHouse (events) + Postgres (metadata) + Caddy (TLS).
+#   cp .env.example .env   # fill in secrets
+#   docker compose up -d
+# Collectors send to https://$LOGGED_DOMAIN; analysts sign in at the same address.
+services:
+  server:
+    image: ghcr.io/bhd-cap/logged-server:latest
+    build: {context: ../.., dockerfile: Dockerfile}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LOGGED_LISTEN: ":8080"
+      LOGGED_PUBLIC_URL: https://${LOGGED_DOMAIN:?set LOGGED_DOMAIN}
+      LOGGED_TRUST_PROXY: "true"
+      LOGGED_CLICKHOUSE_URL: http://clickhouse:8123
+      LOGGED_CLICKHOUSE_USER: logged
+      LOGGED_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD}
+      LOGGED_POSTGRES_DSN: postgres://logged:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/logged?sslmode=disable
+    depends_on:
+      clickhouse: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+    volumes:
+      - ./geoip:/geoip:ro          # optional GeoLite2-City.mmdb, see docs/DEPLOYMENT.md
+      - ./rules:/rules:ro          # optional extra detection rules (LOGGED_RULES_DIR=/rules)
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: logged
+      CLICKHOUSE_USER: logged
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0"
+    ulimits: {nofile: {soft: 262144, hard: 262144}}
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ../clickhouse/logged.xml:/etc/clickhouse-server/config.d/logged.xml:ro
+      # tiered storage (hot SSD + cold object storage): uncomment and set
+      # LOGGED_CLICKHOUSE_STORAGE_POLICY=hot_cold in .env
+      # - ../clickhouse/storage-hot-cold.xml:/etc/clickhouse-server/config.d/storage.xml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 10s
+      retries: 12
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: logged
+      POSTGRES_USER: logged
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logged -d logged"]
+      interval: 10s
+      retries: 12
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      LOGGED_DOMAIN: ${LOGGED_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [server]
+
+volumes:
+  clickhouse: {}
+  postgres: {}
+  caddy: {}

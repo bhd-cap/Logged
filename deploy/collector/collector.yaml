@@ -1,0 +1,49 @@
+# Logged on-site collector configuration.
+# LOGGED_URL / LOGGED_TOKEN environment variables override cloud.url / cloud.token.
+cloud:
+  url: https://logged.example.com
+  token: ${LOGGED_TOKEN}          # lgc_… token from Sources → Collectors → Add collector
+  flush_interval: 2s
+  batch_size: 2000
+  # ca_file: /etc/logged/ca.pem   # private CA for the cloud endpoint
+  # proxy: http://proxy.client.local:3128
+
+spool:
+  dir: /var/lib/logged            # store-and-forward buffer when the WAN/cloud is down
+  max_bytes: 20GB
+
+health:
+  listen: 0.0.0.0:9601            # /healthz /status /metrics — add the Zabbix template
+
+inputs:
+  - {name: syslog-udp, type: syslog, protocol: udp, listen: "0.0.0.0:514"}
+  - {name: syslog-tcp, type: syslog, protocol: tcp, listen: "0.0.0.0:514"}
+  # - {name: syslog-tls, type: syslog, protocol: tls, listen: "0.0.0.0:6514", cert_file: /etc/logged/tls.crt, key_file: /etc/logged/tls.key}
+  - {name: netflow, type: netflow, listen: "0.0.0.0:2055"}   # NetFlow v5/v9 + IPFIX from firewalls/switches
+  - {name: http, type: http, listen: "0.0.0.0:8088"}         # Winlogbeat/NXLog/Fluent Bit HTTP output (JSON)
+  # NDR sensor logs written by the optional Zeek/Suricata containers (compose profile "sensor"):
+  # - {name: zeek, type: file, path: "/sensor/zeek/*.log", format: json, source_type: zeek}
+  # - {name: suricata, type: file, path: "/sensor/suricata/eve.json", format: json, source_type: suricata}
+
+# Parser hints and labels per sending device (exact IP or CIDR).
+sources:
+  - {match: 10.0.0.1, source_type: checkpoint, fields: {site: HQ, role: perimeter-gw}}
+  # - {match: 10.0.0.2, source_type: fortinet}
+  # - {match: 10.0.10.0/24, source_type: linux, tags: [servers]}
+
+# Network vulnerability scanning (docs/SCANNING.md). Normally set centrally in
+# Data sources → Collectors → Scanning; this local section is for offline sites
+# and is replaced once central settings arrive.
+# scanner:
+#   enabled: true
+#   targets: [10.0.0.0/22]
+#   exclude: [10.0.3.50-10.0.3.60]   # fragile devices
+#   ports: common                    # common | extended | "22,80,443,8000-8100"
+#   interval: 24h
+#   window: "01:00-05:00"
+#   rate: 100
+
+# Drop noisy messages before they leave the site (cost control).
+filters: []
+#  - drop_regex: 'type="traffic".*dstport=53 .*action="accept"'
+#    source_type: fortinet

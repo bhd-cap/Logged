@@ -1,0 +1,67 @@
+@import "tailwindcss";
+@import "@fontsource/barlow/400.css";
+@import "@fontsource/barlow/500.css";
+@import "@fontsource/barlow/600.css";
+@import "@fontsource/barlow/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+
+@theme {
+  --font-sans: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* surfaces */
+  --color-night: #0b1019;     /* page */
+  --color-deck: #111925;      /* panels / chart surface */
+  --color-console: #182233;   /* raised: inputs, hovered rows, inset strips */
+  --color-console-2: #1f2b40; /* pressed / selected */
+  --color-line: #24304a;      /* hairlines */
+  --color-line-strong: #34425f;
+
+  /* ink */
+  --color-ink: #e5eaf1;
+  --color-ink-2: #93a0b4;
+  --color-ink-3: #66738a;
+
+  /* interaction accent (BlackHawk sky — shared with OneVision) */
+  --color-sky: #3ab4f2;
+  --color-sky-deep: #1676b3;
+
+  /* status / severity — reserved, never used for series */
+  --color-sev-critical: #dc3c3d;
+  --color-sev-high: #f18a59;
+  --color-sev-medium: #fbb315;
+  --color-sev-low: #6e8bb5;
+  --color-sev-info: #66738a;
+  --color-good: #0aac23;
+
+  /* categorical series (dark steps, validated on #111925) */
+  --color-s1: #338ced;
+  --color-s2: #e76624;
+  --color-s3: #00a888;
+  --color-s4: #d28e05;
+  --color-s5: #e24d8b;
+  --color-s6: #0aac23;
+  --color-s7: #9887ef;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-night);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "kern", "liga";
+}
+::selection { background: color-mix(in oklab, var(--color-sky) 35%, transparent); }
+:focus-visible { outline: 2px solid var(--color-sky); outline-offset: 2px; border-radius: 3px; }
+.tnum { font-variant-numeric: tabular-nums; }
+.scroll-thin { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+@keyframes pulse-soft { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+.live-dot { animation: pulse-soft 2.4s ease-in-out infinite; }
+.recharts-wrapper:focus, .recharts-surface:focus { outline: none; }

@@ -1,0 +1,523 @@
+# Zabbix 7.0 templates for the Logged collector and server.
+# Import: Data collection > Templates > Import.
+zabbix_export:
+  version: '7.0'
+  template_groups:
+  - uuid: e2f41a385c0157048c612809735ef8a3
+    name: Templates/Applications
+  templates:
+  - uuid: 7f0fc35edba45e199ced12890397ca5b
+    template: Logged Collector by HTTP
+    name: Logged Collector by HTTP
+    description: 'On-site Logged collector (Docker or LXC). Polls the collector health endpoint (health.listen, default port 9601) for forwarding rates, spool backlog and cloud reachability.
+
+      Link to the host running the collector; the endpoint must be reachable from the Zabbix server or proxy.'
+    vendor:
+      name: BlackHawk Data
+      version: 7.0-1
+    groups:
+    - name: Templates/Applications
+    items:
+    - uuid: 19d5af8298b452e794583a2697f3530c
+      name: 'Collector: Get status'
+      type: HTTP_AGENT
+      key: logged.collector.status
+      delay: 1m
+      history: 1h
+      value_type: TEXT
+      trends: '0'
+      url: http://{HOST.CONN}:{$LOGGED.COLLECTOR.PORT}/status
+      timeout: 5s
+      tags:
+      - tag: component
+        value: logged
+      triggers:
+      - uuid: d957397689295021bfc966383aac98e5
+        expression: nodata(/Logged Collector by HTTP/logged.collector.status,5m)=1
+        name: 'Logged collector: health endpoint not responding for 5 minutes'
+        priority: HIGH
+        description: The collector process is down or port {$LOGGED.COLLECTOR.PORT} is blocked. Devices sending syslog to it are not being logged.
+    - uuid: f6e79b5d879f56fab6739910ee91e5bd
+      name: 'Collector: Version'
+      type: DEPENDENT
+      key: logged.collector.version
+      delay: '0'
+      value_type: CHAR
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.version
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      trends: '0'
+    - uuid: 641f3661ae5b549096b854bf7225efbc
+      name: 'Collector: Events per second'
+      type: DEPENDENT
+      key: logged.collector.eps
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.eps
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+    - uuid: 518a7d7bb1145c7c8fd72ab2b9a535e1
+      name: 'Collector: Received per second'
+      type: DEPENDENT
+      key: logged.collector.received.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.received
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+    - uuid: 0e1b94ca410157fa92c5017accdc3c9a
+      name: 'Collector: Forwarded to cloud per second'
+      type: DEPENDENT
+      key: logged.collector.forwarded.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.forwarded
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+    - uuid: a2685b9f75575ce49e92b4f2b016fa3b
+      name: 'Collector: Dropped per second'
+      type: DEPENDENT
+      key: logged.collector.dropped.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.dropped
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+      triggers:
+      - uuid: 9461a59796935dc59f5ddfaedcc67300
+        expression: min(/Logged Collector by HTTP/logged.collector.dropped.rate,10m)>0
+        name: 'Logged collector: dropping events for 10 minutes'
+        priority: AVERAGE
+        description: The spool is full or input queues overflowed. Check cloud connectivity and spool.max_bytes.
+    - uuid: c4b365b7382053a1a22705bfb28fdf98
+      name: 'Collector: Filtered by drop rules per second'
+      type: DEPENDENT
+      key: logged.collector.filtered.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.filtered
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+    - uuid: cebb7af8cabe5ad991e87ccbf35e8155
+      name: 'Collector: Send queue'
+      type: DEPENDENT
+      key: logged.collector.queue
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.queue
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+    - uuid: ed349bf65a005e7eb2281f586ec3f67b
+      name: 'Collector: Spool size'
+      type: DEPENDENT
+      key: logged.collector.spool.bytes
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.spooled_bytes
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      units: B
+      triggers:
+      - uuid: 202ebed186305104a68104774fca9989
+        expression: last(/Logged Collector by HTTP/logged.collector.spool.bytes)>{$LOGGED.COLLECTOR.SPOOL.WARN}
+        name: 'Logged collector: spool above {$LOGGED.COLLECTOR.SPOOL.WARN}'
+        priority: WARNING
+        description: Events are buffering on disk because the cloud is not accepting them fast enough.
+    - uuid: c55de4efb48255898a783444df032be0
+      name: 'Collector: Spool files'
+      type: DEPENDENT
+      key: logged.collector.spool.files
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.spool_files
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+    - uuid: 7a8099112eef5536915015a6e976eab8
+      name: 'Collector: Cloud reachable'
+      type: DEPENDENT
+      key: logged.collector.cloud.ok
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.cloud_ok
+      - type: BOOL_TO_DECIMAL
+        parameters:
+        - ''
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      triggers:
+      - uuid: f138d5466d3f5db0b25577401e6eee36
+        expression: max(/Logged Collector by HTTP/logged.collector.cloud.ok,10m)=0
+        name: 'Logged collector: cannot deliver to the cloud for 10 minutes'
+        priority: HIGH
+        description: No batch has been accepted for 10 minutes. Events are spooling locally. Check outbound HTTPS and the collector token.
+    - uuid: f188bd927b2d59f89263aec2b718256b
+      name: 'Collector: Last cloud error'
+      type: DEPENDENT
+      key: logged.collector.cloud.error
+      delay: '0'
+      value_type: CHAR
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.cloud_error
+      master_item:
+        key: logged.collector.status
+      tags:
+      - tag: component
+        value: logged
+      trends: '0'
+    macros:
+    - macro: '{$LOGGED.COLLECTOR.PORT}'
+      value: '9601'
+      description: Collector health.listen port
+    - macro: '{$LOGGED.COLLECTOR.SPOOL.WARN}'
+      value: 1G
+      description: Spool size that raises a warning
+  - uuid: 5765650e52c45d8aa87f3ca287530e5c
+    template: Logged Server by HTTP
+    name: Logged Server by HTTP
+    description: Logged cloud server. Scrapes /metrics and /readyz. Set {$LOGGED.URL} to the public URL and {$LOGGED.METRICS.TOKEN} to LOGGED_METRICS_TOKEN if one is configured.
+    vendor:
+      name: BlackHawk Data
+      version: 7.0-1
+    groups:
+    - name: Templates/Applications
+    items:
+    - uuid: b40c8e49d57558979642e7f3044ff79b
+      name: 'Server: Get metrics'
+      type: HTTP_AGENT
+      key: logged.server.metrics
+      delay: 1m
+      history: 1h
+      value_type: TEXT
+      trends: '0'
+      url: '{$LOGGED.URL}/metrics'
+      timeout: 5s
+      headers:
+      - name: Authorization
+        value: Bearer {$LOGGED.METRICS.TOKEN}
+      tags:
+      - tag: component
+        value: logged
+      triggers:
+      - uuid: 5cd624e0574c598f9aa39d86a163d198
+        expression: nodata(/Logged Server by HTTP/logged.server.metrics,5m)=1
+        name: 'Logged server: metrics unavailable for 5 minutes'
+        priority: HIGH
+    - uuid: 78a7f29d96035f18bb38d3063d4ffc7e
+      name: 'Server: Readiness'
+      type: HTTP_AGENT
+      key: logged.server.ready
+      delay: 1m
+      value_type: CHAR
+      trends: '0'
+      url: '{$LOGGED.URL}/readyz'
+      timeout: 5s
+      status_codes: 200,503
+      preprocessing:
+      - type: JSONPATH
+        parameters:
+        - $.status
+      tags:
+      - tag: component
+        value: logged
+      triggers:
+      - uuid: 4cd5596d06605de69271f56719eef59e
+        expression: count(/Logged Server by HTTP/logged.server.ready,3m,"ne","ready")>=3
+        name: 'Logged server: not ready ({ITEM.LASTVALUE})'
+        priority: DISASTER
+        description: ClickHouse or Postgres is unreachable. Ingest is queuing in memory and will be dropped when the queue fills.
+    - uuid: 602cec2863075d5f972ccaddc309ea63
+      name: 'Server: Events received per second'
+      type: DEPENDENT
+      key: logged.server.received.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_events_received_total
+        - value
+        - ''
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+    - uuid: 227b4c408cae52de8d17fa71d0d6028f
+      name: 'Server: Events stored per second'
+      type: DEPENDENT
+      key: logged.server.stored.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_events_stored_total
+        - value
+        - ''
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+    - uuid: db8d019578b95bf4b79fad60588cc32e
+      name: 'Server: Events dropped per second'
+      type: DEPENDENT
+      key: logged.server.dropped.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_events_dropped_total
+        - value
+        - ''
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+      units: eps
+      triggers:
+      - uuid: b007c79270c35c9d9deb767918d7a5de
+        expression: min(/Logged Server by HTTP/logged.server.dropped.rate,5m)>0
+        name: 'Logged server: dropping events (backpressure)'
+        priority: HIGH
+    - uuid: e8677e0a6e7b58d68a5a4f4c8f168f36
+      name: 'Server: Store errors per second'
+      type: DEPENDENT
+      key: logged.server.store_errors.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_store_errors_total
+        - value
+        - ''
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+      triggers:
+      - uuid: 8bc9ae5adb715e62a3bcb8e3688931c6
+        expression: min(/Logged Server by HTTP/logged.server.store_errors.rate,5m)>0
+        name: 'Logged server: ClickHouse writes failing'
+        priority: HIGH
+    - uuid: 2d57e5b5cf4a5ce78d7b9b16890d4dab
+      name: 'Server: Detections per second'
+      type: DEPENDENT
+      key: logged.server.detections.rate
+      delay: '0'
+      value_type: FLOAT
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_detections_total
+        - value
+        - ''
+      - type: CHANGE_PER_SECOND
+        parameters:
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+    - uuid: 952c8215ea7b58a0928405e67a6ff918
+      name: 'Server: Store queue depth'
+      type: DEPENDENT
+      key: logged.server.queue.store
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_queue_depth{queue="store"}
+        - value
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+      triggers:
+      - uuid: 7f8d9ab24884545cb1146fc323c42163
+        expression: min(/Logged Server by HTTP/logged.server.queue.store,10m)>{$LOGGED.QUEUE.WARN}
+        name: 'Logged server: store queue above {$LOGGED.QUEUE.WARN} for 10 minutes'
+        priority: WARNING
+    - uuid: 316741cf6a0e5b34b933abda870803c9
+      name: 'Server: Detection queue depth'
+      type: DEPENDENT
+      key: logged.server.queue.detect
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_queue_depth{queue="detect"}
+        - value
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+    - uuid: 7537fc4d716f53c4ae34ca1b90cbdba0
+      name: 'Server: Correlation queue depth'
+      type: DEPENDENT
+      key: logged.server.queue.correlate
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_queue_depth{queue="correlate"}
+        - value
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+    - uuid: e5c235c2c2555af1b574d051d1e767ce
+      name: 'Server: Detection rules loaded'
+      type: DEPENDENT
+      key: logged.server.rules
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_rules
+        - value
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+    - uuid: a2069cfcfff95e66990fcdf9ced943ac
+      name: 'Server: Uptime'
+      type: DEPENDENT
+      key: logged.server.uptime
+      delay: '0'
+      value_type: UNSIGNED
+      preprocessing:
+      - type: PROMETHEUS_PATTERN
+        parameters:
+        - logged_uptime_seconds
+        - value
+        - ''
+      master_item:
+        key: logged.server.metrics
+      tags:
+      - tag: component
+        value: logged
+      units: uptime
+      triggers:
+      - uuid: 4099cf26fac75a84bf299e459a800a1d
+        expression: last(/Logged Server by HTTP/logged.server.uptime)<600
+        name: 'Logged server: restarted in the last 10 minutes'
+        priority: INFO
+    macros:
+    - macro: '{$LOGGED.URL}'
+      value: https://logged.example.com
+    - macro: '{$LOGGED.METRICS.TOKEN}'
+      type: SECRET_TEXT
+      value: ''
+    - macro: '{$LOGGED.QUEUE.WARN}'
+      value: '50000'
