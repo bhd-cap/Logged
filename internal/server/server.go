@@ -55,6 +55,10 @@ type Config struct {
 	MetricsToken string
 	// DownloadsDir holds collector binaries served at /downloads/ (empty = disabled).
 	DownloadsDir string
+	// ReleasesDir keeps signed collector builds by version for self-update
+	// (<dir>/<version>/logged-collector-linux-<arch>{,.sig}). Writable; empty =
+	// only the build bundled in DownloadsDir is offered.
+	ReleasesDir string
 	// FrameAncestors are origins allowed to embed the dashboard (e.g. the OneVision
 	// portal, "https://onevision.example.com"). Empty = same origin only.
 	FrameAncestors []string
@@ -87,6 +91,7 @@ type Server struct {
 	// DemoAI offers the demo assistant (provider "demo") until a real one is set up.
 	DemoAI    bool
 	aiClients sync.Map // config -> ai.Provider
+	releases  releaseCache
 	aiLimit   *auth.Limiter
 
 	// GoogleIssuer overrides Google's OIDC issuer (tests).
@@ -133,6 +138,7 @@ func New(cfg Config, m *meta.Meta, st store.EventStore, pipe *ingest.Pipeline, e
 	if conns != nil {
 		conns.Identities = s.onDirectorySync
 	}
+	s.importBundledRelease()
 	s.routes()
 	return s
 }
@@ -461,6 +467,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /readyz", s.ready)
 	m.HandleFunc("GET /metrics", s.metrics)
 	m.HandleFunc("GET /downloads/{file}", s.download)
+	m.HandleFunc("GET /downloads/releases/{version}/{file}", s.downloadRelease)
 	m.HandleFunc("GET /api/v1/openapi.yaml", s.openapi)
 	m.HandleFunc("GET /api/v1/auth/config", s.authConfig)
 
@@ -541,6 +548,10 @@ func (s *Server) routes() {
 	s.route("PATCH /api/v1/tenants/{tenant}/collectors/{id}", auth.PermSourcesWrite, s.updateCollector)
 	s.route("POST /api/v1/tenants/{tenant}/collectors/{id}/rotate", auth.PermSourcesWrite, s.rotateCollector)
 	s.route("DELETE /api/v1/tenants/{tenant}/collectors/{id}", auth.PermSourcesWrite, s.deleteCollector)
+	s.route("GET /api/v1/collector-updates", auth.PermSourcesRead, s.getCollectorUpdates)
+	s.route("PUT /api/v1/collector-updates", auth.PermPlatform, s.putCollectorUpdates)
+	s.route("POST /api/v1/collector-releases", auth.PermSourcesWrite, s.uploadCollectorRelease) // provider only; signed builds only
+	s.route("PUT /api/v1/tenants/{tenant}/collector-update", auth.PermSourcesWrite, s.putTenantCollectorUpdate)
 	s.route("GET /api/v1/connector-types", auth.PermSourcesRead, s.connectorTypes)
 	s.route("GET /api/v1/connectors", auth.PermSourcesRead, s.listConnectors)
 	s.route("POST /api/v1/connectors", auth.PermSourcesWrite, s.createConnector)
@@ -646,7 +657,7 @@ func (s *Server) spa() http.Handler {
 	})
 }
 
-var downloadName = regexp.MustCompile(`^(logged-collector-linux-(amd64|arm64|arm)(\.sha256)?|install-collector\.sh)$`)
+var downloadName = regexp.MustCompile(`^(logged-collector-linux-(amd64|arm64|arm)(\.sha256|\.sig)?|install-collector\.sh)$`)
 
 // download serves collector binaries (public: they hold no secrets; a collector
 // only works with a token issued in the dashboard).
@@ -661,7 +672,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	if strings.HasSuffix(name, ".sha256") || strings.HasSuffix(name, ".sh") {
+	if strings.HasSuffix(name, ".sha256") || strings.HasSuffix(name, ".sig") || strings.HasSuffix(name, ".sh") {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")

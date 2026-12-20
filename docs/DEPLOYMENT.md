@@ -28,9 +28,11 @@ git clone https://github.com/bhd-cap/Logged && cd Logged/deploy/cloud
 cp .env.example .env
 # LOGGED_DOMAIN, plus random values for LOGGED_SECRET, CLICKHOUSE_PASSWORD, POSTGRES_PASSWORD:
 #   openssl rand -hex 32
-docker compose up -d --build
+LOGGED_VERSION="$(git describe --tags --always --dirty)" docker compose up -d --build
 docker compose logs -f server
 ```
+
+`LOGGED_VERSION` becomes the version the server and its collector builds report (without it they report `dev`). Collectors compare versions exactly, so every build you deploy needs its own. Building on the headend produces **unsigned** collector builds, which collectors will not update themselves to; see [Collector updates](#collector-updates) for signed builds.
 
 1. Point DNS for `LOGGED_DOMAIN` at the VM and open TCP 80 and 443 (UDP 443 is optional, for HTTP/3). Caddy obtains the certificate on first start.
 2. Sign in with the break-glass admin from `.env`. Then set up Entra ID ([ENTRA_SETUP.md](ENTRA_SETUP.md)) and set `LOGGED_LOCAL_LOGIN=false`.
@@ -65,6 +67,7 @@ docker compose logs -f server
 | `LOGGED_METRICS_TOKEN` | | Bearer token required on `/metrics` |
 | `LOGGED_FRAME_ANCESTORS` | | Origins allowed to embed the dashboard (e.g. the OneVision portal) |
 | `LOGGED_DOWNLOADS_DIR` | `/usr/share/logged/downloads` | Collector binaries and installer served at `/downloads/` |
+| `LOGGED_RELEASES_DIR` | `/var/lib/logged/releases` | Signed collector builds by version, for self-update (a volume in the compose file) |
 | `LOGGED_CVE_LOOKUP` | on (off in demo) | Match scanner product versions to CVEs ([SCANNING.md](SCANNING.md)) |
 | `LOGGED_CVEDB_URL` | `https://cvedb.shodan.io` | CVEDB-compatible API for those lookups |
 | `LOGGED_DETECT_WORKERS` | CPUs ÷ 2 | Detection worker count |
@@ -87,7 +90,7 @@ docker compose logs -f server
 
 ### Upgrades
 
-Run `git pull && docker compose up -d --build`. Schema changes are applied automatically at start and are additive. Collectors keep spooling while the server restarts.
+Run `git pull && LOGGED_VERSION="$(git describe --tags --always --dirty)" docker compose up -d --build`, or pull a CI image (tagged with the version and the commit; `latest` follows `main` and release tags). Schema changes are applied automatically at start and are additive. Collectors keep spooling while the server restarts. Upgrading the server does not change any collector: their versions are set separately ([Collector updates](#collector-updates)).
 
 ### Running on Kubernetes or managed databases
 
@@ -132,7 +135,9 @@ On an existing LXC or VM (Debian or Ubuntu), the server hosts the installer and 
 curl -fsSL https://logged.example.com/downloads/install-collector.sh | sudo LOGGED_URL=https://logged.example.com LOGGED_TOKEN=lgc_... bash
 ```
 
-The installer downloads `logged-collector-linux-<arch>` from `https://<your server>/downloads/` and verifies its SHA-256. It writes `/etc/logged/collector.env` (mode 0640) and `/etc/logged/collector.yaml`, then enables the `logged-collector` service. For offline sites, use `LOGGED_BINARY=/path/to/logged-collector`.
+The installer downloads `logged-collector-linux-<arch>` from `https://<your server>/downloads/` and verifies its SHA-256. It installs it as `/var/lib/logged/bin/logged-collector` (linked from `/usr/local/bin/logged-collector`), writes `/etc/logged/collector.env` (mode 0640) and `/etc/logged/collector.yaml`, then enables and (re)starts the `logged-collector` service. For offline sites, use `LOGGED_BINARY=/path/to/logged-collector`.
+
+The binary lives under `/var/lib/logged` because the service runs with `ProtectSystem=strict` and can only write there; that is what lets it update itself. Re-run the installer on collectors installed before self-update existed: it moves the binary and replaces the unit. Client sites only ever download from your Logged server, never from GitHub.
 
 ### Ports
 
@@ -172,6 +177,75 @@ When the cloud is unreachable, batches are written to `spool.dir` (default `/var
 ### Remote management
 
 Inputs, per-device labels and drop filters can be edited for each collector in the dashboard. Changes reach the collector on its next heartbeat. The collector validates each new config before applying it and keeps running the previous one if validation fails.
+
+## Collector updates
+
+Collectors update themselves to a version you choose in the dashboard, from your Logged server only, and only to builds signed with BlackHawk's release key.
+
+### Release key
+
+The key is an ed25519 key pair. The private key signs collector builds and stays on the build machine or in CI secrets, never on the headend. The public key is compiled into the server and every collector.
+
+```bash
+go run ./cmd/logged-release keygen -out release.key     # prints the public key; store release.key in the vault
+```
+
+- In GitHub Actions, add the private key file's contents as the `LOGGED_RELEASE_KEY` secret. Add the public key as the `LOGGED_RELEASE_PUBKEY` repository variable (optional: it is derived from the secret if unset). CI then signs the collector builds in every server image it publishes for `main` and `v*` tags.
+- To build by hand: `docker build --build-arg VERSION="$(git describe --tags --always)" --secret id=release_key,src=release.key -f Dockerfile .` The secret is never written to an image layer.
+- To rotate the key, set `LOGGED_RELEASE_PUBKEY` to `old,new`, ship that build to every collector, then sign with the new key and drop the old one.
+
+A collector built without a public key (`dev` builds) reports self-update as off. The installer's SHA-256 check is the trust step for the first install; every update after that must carry a valid signature. A `.sha256` from the same server is not accepted for updates, because whoever controls the server could change both.
+
+### Builds on the headend
+
+If you build the server on the headend (`docker compose up --build`), put `LOGGED_RELEASE_PUBKEY=<public key>` and `LOGGED_VERSION` in `deploy/cloud/.env` so that the server and its bundled collectors trust the key. The bundled builds are unsigned (the key isn't there to sign them), so upload signed builds as below.
+
+The server image ships the collector builds it was built with: `/downloads/logged-collector-linux-<arch>` with a `.sha256` and, when signed, a `.sig`. At start the server copies signed builds into `LOGGED_RELEASES_DIR/<version>/`. That directory is a volume, so earlier versions stay available after the server is upgraded and you can roll collectors back to them.
+
+To add a build without upgrading the server (a lab build, say), sign it on the build machine and upload it:
+
+```bash
+VERSION=$(git describe --tags --always)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -ldflags "-s -w -X main.version=$VERSION -X github.com/bhd-cap/logged/internal/release.PublicKeys=$(go run ./cmd/logged-release pubkey -key release.key)" \
+  -o logged-collector-linux-amd64 ./cmd/logged-collector
+go run ./cmd/logged-release sign -key release.key -version "$VERSION" -arch amd64 logged-collector-linux-amd64
+curl -fsS -H "Authorization: Bearer $LOGGED_API_KEY" -F binary=@logged-collector-linux-amd64 \
+  -F signature=@logged-collector-linux-amd64.sig https://logged.example.com/api/v1/collector-releases
+```
+
+Uploads need a provider-wide API key with the `admin` scope (or a BlackHawk admin session). The server checks the signature against its own compiled-in key and refuses anything else.
+
+### Rollout rings
+
+Open **Data sources → Collectors → Collector versions** (BlackHawk staff only). Each ring has a target version, or *hold*, which pushes nothing. The defaults are `lab`, `pilot` and `all`. Each collector follows the first of these that is set:
+
+1. the version pinned on the collector (**Updates** on its row),
+2. the collector's ring,
+3. the version pinned for its client,
+4. the client's ring,
+5. the `all` ring.
+
+A typical rollout puts the lab client in `lab` and a few friendly clients in `pilot`, then moves the new version from `lab` to `pilot` to `all`. Every change is in the audit log, as is every update a collector completes, rolls back or refuses (shown as `collector:<name>`).
+
+### What the collector does
+
+On a heartbeat whose response names a different version, the collector:
+
+1. downloads the `.sig`, checks it against its compiled-in key, then downloads the binary over its normal connection (`ca_file` and `proxy` apply) to `logged-collector.new` next to itself;
+2. refuses it unless the signature verifies and names exactly this version, this architecture and the downloaded bytes' SHA-256, and unless `logged-collector.new -version` reports that version;
+3. keeps the running binary as `logged-collector.prev`, writes a trial marker, swaps the new binary in with an atomic rename and exits (status 75) so systemd starts it.
+
+The new version is on trial until it completes a heartbeat (default 5 minutes, `update.trial_period` in `collector.yaml`). If it cannot, or if it fails to start three times, it restores `.prev` and restarts. The old version then reports the rollback and does not try that version again until someone clicks **Retry** on the collector's **Updates** dialog. A headend outage during the trial also causes a rollback; retry once the headend is back. Download errors are retried with backoff (up to an hour).
+
+The Version column on the Collectors tab shows each collector's version and update state: pending, updating, rolled back (with the reason), self-update off, or a target that has no build on the headend.
+
+Self-update is off when:
+
+- the collector runs in Docker. The image is the release there, so the collector reports "image update needed" and you update the image;
+- it is not running under systemd. Set `LOGGED_SELF_UPDATE=on` if another supervisor restarts it when it exits;
+- `update: {disabled: true}` is set in `collector.yaml`, or `LOGGED_SELF_UPDATE=off`, for a client that wants to control changes itself;
+- the binary's directory is not writable (an install from before self-update: re-run the installer).
 
 ## Monitoring with Zabbix
 

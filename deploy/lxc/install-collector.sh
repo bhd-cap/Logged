@@ -2,7 +2,9 @@
 # Install the Logged collector on a Debian/Ubuntu LXC (Proxmox) or VM.
 #   sudo LOGGED_URL=https://logged.example.com LOGGED_TOKEN=lgc_... bash install-collector.sh
 # The binary is downloaded from your Logged server (/downloads/, served by the server
-# image) and checked against its published SHA-256.
+# image) and checked against its published SHA-256. It is installed to
+# /var/lib/logged/bin (writable by the service, so the collector can update itself
+# with builds signed by the release key; /usr/local/bin/logged-collector links there).
 # Optional: LOGGED_BINARY=/path/to/logged-collector (offline install)
 #           LOGGED_DOWNLOAD_URL=<base URL> to download from somewhere else
 set -euo pipefail
@@ -13,24 +15,33 @@ ARCH="$(uname -m)"; case "$ARCH" in x86_64) ARCH=amd64;; aarch64|arm64) ARCH=arm
 [ "$(id -u)" -eq 0 ] || { echo "run as root"; exit 1; }
 id logged >/dev/null 2>&1 || useradd --system --home /var/lib/logged --shell /usr/sbin/nologin logged
 install -d -o logged -g logged -m 0750 /var/lib/logged
+install -d -o logged -g logged -m 0755 /var/lib/logged/bin
 install -d -m 0755 /etc/logged
+BIN=/var/lib/logged/bin/logged-collector
 
 if [ -n "${LOGGED_BINARY:-}" ]; then
-  install -m 0755 "$LOGGED_BINARY" /usr/local/bin/logged-collector
+  install -o logged -g logged -m 0755 "$LOGGED_BINARY" "$BIN.new"
 else
   BASE="${LOGGED_DOWNLOAD_URL:-${LOGGED_URL%/}/downloads}"
   URL="${BASE}/logged-collector-linux-${ARCH}"
   echo "Downloading $URL"
-  curl -fsSL --proto '=https' "$URL" -o /usr/local/bin/logged-collector.new
+  curl -fsSL --proto '=https' "$URL" -o "$BIN.new"
   WANT="$(curl -fsSL --proto '=https' "${URL}.sha256" | awk '{print $1}')"
-  GOT="$(sha256sum /usr/local/bin/logged-collector.new | awk '{print $1}')"
+  GOT="$(sha256sum "$BIN.new" | awk '{print $1}')"
   if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
-    rm -f /usr/local/bin/logged-collector.new
+    rm -f "$BIN.new"
     echo "checksum mismatch for $URL (expected '${WANT}', got '${GOT}')"; exit 1
   fi
-  chmod 0755 /usr/local/bin/logged-collector.new
-  mv /usr/local/bin/logged-collector.new /usr/local/bin/logged-collector
+  chown logged:logged "$BIN.new"; chmod 0755 "$BIN.new"
 fi
+# keep the running build for manual rollback, then swap
+[ -f "$BIN" ] && cp -a "$BIN" "$BIN.prev"
+mv "$BIN.new" "$BIN"
+# earlier installs ran /usr/local/bin/logged-collector, which the service cannot replace
+if [ -f /usr/local/bin/logged-collector ] && [ ! -L /usr/local/bin/logged-collector ]; then
+  rm -f /usr/local/bin/logged-collector /usr/local/bin/logged-collector.prev
+fi
+ln -sfn "$BIN" /usr/local/bin/logged-collector
 
 umask 077
 cat > /etc/logged/collector.env <<ENV
@@ -65,7 +76,9 @@ Type=simple
 User=logged
 Group=logged
 EnvironmentFile=-/etc/logged/collector.env
-ExecStart=/usr/local/bin/logged-collector -config /etc/logged/collector.yaml
+# The binary lives under /var/lib/logged so the service can replace it with a
+# signed update (ProtectSystem=strict leaves only ReadWritePaths writable).
+ExecStart=/var/lib/logged/bin/logged-collector -config /etc/logged/collector.yaml
 Restart=always
 RestartSec=5
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -83,9 +96,10 @@ WantedBy=multi-user.target
 UNIT
 chmod 0644 /etc/systemd/system/logged-collector.service
 set -a; . /etc/logged/collector.env; set +a
-/usr/local/bin/logged-collector -config /etc/logged/collector.yaml -check
+"$BIN" -config /etc/logged/collector.yaml -check
 systemctl daemon-reload
-systemctl enable --now logged-collector
+systemctl enable logged-collector
+systemctl restart logged-collector
 sleep 2
 systemctl --no-pager status logged-collector | head -5
 echo "Status: curl -s http://127.0.0.1:9601/status"

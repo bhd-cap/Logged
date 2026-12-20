@@ -179,6 +179,13 @@ paths:
   /tenants/{tenant}/collectors:
     get: {summary: List collectors, responses: {"200": {description: OK}}}
     post: {summary: Register a collector (returns its token once + install commands), responses: {"201": {description: Created}}}
+  /collector-updates:
+    get: {summary: "Collector rollout rings, signed builds on this headend, client ring/pin assignments (BlackHawk staff)", responses: {"200": {description: OK}}}
+    put: {summary: "Set ring target versions {rings: [{name, version}]}; version empty = hold; the all ring is required (platform admins)", responses: {"200": {description: OK}}}
+  /tenants/{tenant}/collector-update:
+    put: {summary: "Set a client's collector ring and/or pinned version {update_ring, update_version} (BlackHawk staff)", responses: {"200": {description: OK}}}
+  /collector-releases:
+    post: {summary: "Upload a signed collector build (multipart: binary, signature); refused unless the signature verifies against this server's release key", responses: {"201": {description: Created}}}
   /connector-types:
     get: {summary: Available cloud connectors and their fields, responses: {"200": {description: OK}}}
   /connectors:
@@ -200,7 +207,7 @@ paths:
   /ingest/collector:
     post: {summary: Collector batch upload (NDJSON RawEvent, gzip), security: [{apiKey: []}], responses: {"200": {description: OK}}}
   /collectors/heartbeat:
-    post: {summary: Collector heartbeat (stats in, managed config out), security: [{apiKey: []}], responses: {"200": {description: OK}}}
+    post: {summary: "Collector heartbeat (stats and self-update state in; managed config and an update offer {version, url, sig_url, attempt} out)", security: [{apiKey: []}], responses: {"200": {description: OK}}}
   /intel:
     get: {summary: List threat intel indicators, responses: {"200": {description: OK}}}
     post: {summary: "Add indicators (structured list or newline text; types ip, cidr, domain, url, hash)", responses: {"200": {description: OK}}}

@@ -172,6 +172,8 @@ export default function Sources() {
   const [mapping, setMapping] = useState<string | null>(null);
   const [cfgEdit, setCfgEdit] = useState<any>(null);
   const [scanEdit, setScanEdit] = useState<any | null>(null);
+  const [updEdit, setUpdEdit] = useState<any | null>(null);
+  const [rollout, setRollout] = useState(false);
   const tenants = (me?.tenants ?? []).map((t) => ({ ID: t.ID, Name: t.Name }));
   const write = can('sources:write');
 
@@ -180,6 +182,7 @@ export default function Sources() {
       <PageHead title="Data sources" sub={`Devices, on-site collectors and cloud connectors feeding ${tenantName(tenant)}.`}
         actions={<>
           <Segmented label="Source type" value={tab} onChange={setTab} options={[{ value: 'devices', label: `Devices (${data?.sources.length ?? 0})` }, { value: 'collectors', label: `Collectors (${data?.collectors?.length ?? 0})` }, { value: 'connectors', label: `Cloud connectors (${data?.connectors?.length ?? 0})` }]} />
+          {isProvider && tab === 'collectors' && <Button onClick={() => setRollout(true)}>Collector versions</Button>}
           {write && tab === 'collectors' && tenant !== 'all' && <Button kind="primary" onClick={() => setAddCol(true)}>Add collector</Button>}
           {write && tab === 'connectors' && isProvider && <Button kind="primary" onClick={() => setAddConn(true)}>Connect a source</Button>}
         </>} />
@@ -210,11 +213,12 @@ export default function Sources() {
               { key: 'fwd', label: 'Forwarded', align: 'right', render: (r) => compact(r.collector.stats?.forwarded) },
               { key: 'spool', label: 'Buffered', align: 'right', render: (r) => r.collector.stats?.spooled_bytes ? bytes(r.collector.stats.spooled_bytes) : '–' },
               { key: 'scan', label: 'Network scanning', render: (r) => <ScanCell c={r.collector} /> },
-              { key: 'ver', label: 'Version', render: (r) => r.collector.version || '–' },
+              { key: 'ver', label: 'Version', render: (r) => <VersionCell c={r.collector} u={r.update} /> },
               { key: 'seen', label: 'Last heartbeat', render: (r) => <span className="text-ink-2 whitespace-nowrap">{ago(r.collector.last_seen)}</span> },
               { key: 'act', label: '', render: (r) => write ? <span className="flex gap-1 justify-end">
                 <Button kind="quiet" onClick={() => setCfgEdit(r.collector)}>Inputs</Button>
                 <Button kind="quiet" onClick={() => setScanEdit(r.collector)}>Scanning</Button>
+                {isProvider && <Button kind="quiet" onClick={() => setUpdEdit(r)}>Updates</Button>}
                 <Button kind="quiet" onClick={async () => { if (!confirm(`Rotate the token for ${r.collector.name}? The current token stops working.`)) return; const x = await api<any>(`/api/v1/tenants/${r.collector.tenant_id}/collectors/${r.collector.id}/rotate`, { method: 'POST' }); prompt('New collector token (shown once):', x.token); }}>Rotate token</Button>
               </span> : null },
             ]} />
@@ -257,6 +261,8 @@ export default function Sources() {
       {addConn && types && <ConnectorModal types={types.types} tenants={tenants} onClose={() => setAddConn(false)} onDone={reload} />}
       {cfgEdit && <CollectorInputs c={cfgEdit} onClose={() => setCfgEdit(null)} onDone={reload} />}
       {scanEdit && <ScanSettings c={scanEdit} onClose={() => setScanEdit(null)} onDone={reload} />}
+      {updEdit && <CollectorUpdate row={updEdit} onClose={() => setUpdEdit(null)} onDone={reload} />}
+      {rollout && <Rollout tenant={tenant} onClose={() => setRollout(false)} onDone={reload} />}
     </div>
   );
 }
@@ -367,6 +373,164 @@ function ScanSettings({ c, onClose, onDone }: { c: any; onClose: () => void; onD
         <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={!f.skip_udp} onChange={(e) => set('skip_udp', !e.target.checked)} /> Check SNMP for default community strings</label>
         <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={f.nuclei} onChange={(e) => set('nuclei', e.target.checked)} /> Run Nuclei on web services (needs nuclei installed on the collector host)</label>
         <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={f.allow_public} onChange={(e) => set('allow_public', e.target.checked)} /> Allow public addresses (the client's own internet-facing IPs, with their written authorization)</label>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Collector self-update (provider staff)
+
+interface Ring { name: string; version: string }
+interface Release { version: string; arches: string[]; verified: boolean; bundled: boolean }
+interface Rollout { rings: Ring[]; releases: Release[]; tenants: { id: string; name: string; update_ring?: string; update_version?: string }[]; keys: string[] | null; uploads: boolean }
+
+const UPDATE_STATE: Record<string, string> = {
+  downloading: 'Downloading', restarting: 'Restarting', updated: 'Updated', rolled_back: 'Rolled back', failed: 'Update failed', image_update_needed: 'Image update needed',
+};
+const TARGET_SOURCE: Record<string, string> = {
+  collector: 'pinned on this collector', collector_ring: 'collector ring', client: 'pinned for the client', client_ring: 'client ring', default_ring: 'default ring',
+};
+
+function VersionCell({ c, u }: { c: any; u?: any }) {
+  const st = c.update;
+  const target = u?.target;
+  const behind = target && c.version && target !== c.version;
+  let note: React.ReactNode = null;
+  if (st?.mode === 'disabled' && behind) note = <span className="text-sev-medium" title={st.reason}>Self-update off</span>;
+  else if (st?.state && (st.state !== 'updated' || st.to !== c.version || behind)) {
+    const bad = st.state === 'rolled_back' || st.state === 'failed';
+    const label = st.state === 'failed' && !st.blocked ? 'Update failed, retrying' : UPDATE_STATE[st.state] ?? st.state;
+    note = <span className={bad ? 'text-sev-high' : st.state === 'image_update_needed' ? 'text-sev-medium' : 'text-sky'} title={st.error || ''}>{label}{st.to && st.state !== 'updated' ? ` to ${st.to}` : ''}</span>;
+  } else if (behind) note = u.available ? <span className="text-sky">Update to {target} pending</span> : <span className="text-sev-medium" title={`No signed ${target} build for ${c.arch || 'this collector'} on the headend`}>{target} not on headend</span>;
+  return (
+    <div className="text-[13px]">
+      <Mono>{c.version || '–'}</Mono>
+      {note && <div className="text-[12px]">{note}</div>}
+    </div>
+  );
+}
+
+function ringOptions(rings: Ring[], inherit: string) {
+  return [{ value: '', label: inherit }, ...rings.map((r) => ({ value: r.name, label: `${r.name} (${r.version || 'hold'})` }))];
+}
+function versionOptions(rels: Release[], none: string) {
+  return [{ value: '', label: none }, ...rels.map((r) => ({ value: r.version, label: `${r.version}${r.verified ? '' : ' (unverified)'}` }))];
+}
+
+function CollectorUpdate({ row, onClose, onDone }: { row: any; onClose: () => void; onDone: () => void }) {
+  const c = row.collector;
+  const { data } = useApi<Rollout>('/api/v1/collector-updates');
+  const [ring, setRing] = useState<string>(c.update_ring ?? '');
+  const [ver, setVer] = useState<string>(c.update_version ?? '');
+  const st = c.update;
+  const u = row.update;
+  const patch = async (body: any, msg: string) => {
+    try { await api(`/api/v1/tenants/${c.tenant_id}/collectors/${c.id}`, { method: 'PATCH', body }); toast(msg); onDone(); onClose(); }
+    catch (e: any) { toast(e.message, 'err'); }
+  };
+  return (
+    <Modal open onClose={onClose} title={`Updates for ${c.name}`} footer={<>
+      <Button kind="quiet" onClick={onClose}>Cancel</Button>
+      <Button kind="primary" onClick={() => patch({ update_ring: ring, update_version: ver }, 'Saved. The collector picks it up on its next heartbeat.')}>Save</Button>
+    </>}>
+      <div className="flex flex-col gap-3 text-[13.5px]">
+        <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+          <span className="text-ink-2">Running</span><span><Mono>{c.version || '–'}</Mono>{c.arch && <span className="text-ink-3"> ({c.os || 'linux'}/{c.arch})</span>}</span>
+          <span className="text-ink-2">Target</span><span>{u?.target ? <><Mono>{u.target}</Mono> <span className="text-ink-3">from the {TARGET_SOURCE[u.source] ?? u.source}{u.ring ? ` "${u.ring}"` : ''}</span></> : <span className="text-ink-3">None: stays on its current version</span>}</span>
+          <span className="text-ink-2">Self-update</span><span>{st?.mode === 'self' ? 'On (signed builds only)' : st?.mode === 'container' ? 'Docker: update the image' : st?.mode === 'disabled' ? <span className="text-sev-medium">Off: {st.reason}</span> : <span className="text-ink-3">Not reported (older collector)</span>}</span>
+          {st?.state && <><span className="text-ink-2">Last update</span><span>{UPDATE_STATE[st.state] ?? st.state}{st.from && st.to ? ` (${st.from} → ${st.to})` : ''} {st.at && <span className="text-ink-3">{ago(st.at)}</span>}{st.error && <div className="text-[12.5px] font-mono text-sev-high break-all">{st.error}</div>}</span></>}
+        </div>
+        <Field label="Rollout ring" hint="Overrides the client's ring for this collector.">
+          <Select label="Rollout ring" value={ring} onChange={setRing} options={ringOptions(data?.rings ?? [], 'Same as the client')} />
+        </Field>
+        <Field label="Pinned version" hint="Overrides every ring. Use it to hold one collector back or try a build on it first.">
+          <Select label="Pinned version" value={ver} onChange={setVer} options={versionOptions(data?.releases ?? [], 'Not pinned')} />
+        </Field>
+        {st?.blocked && (
+          <div className="flex items-center gap-3 rounded border border-line p-3">
+            <span className="flex-1 text-[13px] text-ink-2">The collector won't try {st.to} again on its own after a rollback or a refused build.</span>
+            <Button onClick={() => patch({ update_retry: true }, `Retry of ${st.to} requested.`)}>Retry {st.to}</Button>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Rollout({ tenant, onClose, onDone }: { tenant: string; onClose: () => void; onDone: () => void }) {
+  const { can, tenantName } = useSession();
+  const { data, error, reload } = useApi<Rollout>('/api/v1/collector-updates');
+  const [rings, setRings] = useState<Ring[] | null>(null);
+  const [newRing, setNewRing] = useState('');
+  const cur = rings ?? data?.rings ?? [];
+  const client = data?.tenants?.find((t) => t.id === tenant);
+  const [cRing, setCRing] = useState<string | null>(null);
+  const [cVer, setCVer] = useState<string | null>(null);
+  const platform = can('platform:write');
+  const setRing = (i: number, v: Partial<Ring>) => setRings(cur.map((r, j) => (j === i ? { ...r, ...v } : r)));
+  const save = async () => {
+    try {
+      if (rings) await api('/api/v1/collector-updates', { method: 'PUT', body: { rings } });
+      if (client && (cRing !== null || cVer !== null)) {
+        await api(`/api/v1/tenants/${tenant}/collector-update`, { method: 'PUT', body: { update_ring: cRing ?? client.update_ring ?? '', update_version: cVer ?? client.update_version ?? '' } });
+      }
+      toast('Saved. Collectors pick up their target on the next heartbeat.');
+      onDone(); onClose();
+    } catch (e: any) { toast(e.message, 'err'); reload(); }
+  };
+  return (
+    <Modal open onClose={onClose} title="Collector versions" footer={<>
+      <Button kind="quiet" onClick={onClose}>Cancel</Button>
+      <Button kind="primary" onClick={save}>Save</Button>
+    </>}>
+      <ErrorNote error={error} />
+      <div className="flex flex-col gap-4 text-[13.5px]">
+        <p className="text-ink-2">
+          Each ring has a target version; a ring with no version holds its collectors where they are. A collector follows, in order:
+          its pinned version, its ring, its client's pinned version, its client's ring, then the <b>all</b> ring.
+          Collectors only install builds signed with the release key{data?.keys?.length ? <> (<Mono>{data.keys.join(', ')}</Mono>)</> : ''} and roll back on their own if the new version can't reach Logged.
+        </p>
+        <div>
+          <div className="text-[13px] font-semibold mb-1.5">Rings</div>
+          <div className="flex flex-col gap-2">
+            {cur.map((r, i) => (
+              <div key={r.name} className="flex items-center gap-2">
+                <span className="w-24 font-mono text-[13px]">{r.name}</span>
+                <Select className="flex-1" label={`Version for ring ${r.name}`} value={r.version} onChange={(v) => setRing(i, { version: v })} options={versionOptions(data?.releases ?? [], 'Hold (no update)')} />
+                {platform && r.name !== 'all' && <Button kind="quiet" aria-label={`Remove ring ${r.name}`} onClick={() => setRings(cur.filter((_, j) => j !== i))}>Remove</Button>}
+              </div>
+            ))}
+            {platform && (
+              <div className="flex items-center gap-2">
+                <Input className="w-40" placeholder="new ring" value={newRing} onChange={(e) => setNewRing(e.target.value.toLowerCase())} aria-label="New ring name" />
+                <Button disabled={!newRing || cur.some((r) => r.name === newRing)} onClick={() => { setRings([...cur.filter((r) => r.name !== 'all'), { name: newRing, version: '' }, ...cur.filter((r) => r.name === 'all')]); setNewRing(''); }}>Add ring</Button>
+              </div>
+            )}
+            {!platform && <p className="text-[12.5px] text-ink-3">Only BlackHawk administrators can change ring versions.</p>}
+          </div>
+        </div>
+        {client && (
+          <div>
+            <div className="text-[13px] font-semibold mb-1.5">{tenantName(tenant)}</div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Ring"><Select label="Client ring" value={cRing ?? client.update_ring ?? ''} onChange={setCRing} options={ringOptions(cur, 'all (default)')} /></Field>
+              <Field label="Pinned version"><Select label="Client pinned version" value={cVer ?? client.update_version ?? ''} onChange={setCVer} options={versionOptions(data?.releases ?? [], 'Not pinned')} /></Field>
+            </div>
+          </div>
+        )}
+        {!client && tenant === 'all' && <p className="text-[12.5px] text-ink-3">Pick a client to set its ring or pin its version.</p>}
+        <div>
+          <div className="text-[13px] font-semibold mb-1.5">Builds on this headend</div>
+          {(data?.releases ?? []).length === 0 ? <p className="text-ink-3">No signed collector builds yet. The server image ships one when it is built with the release key; others can be uploaded to <Mono>POST /api/v1/collector-releases</Mono>.</p> : (
+            <Table dense rows={data?.releases ?? []} cols={[
+              { key: 'version', label: 'Version', render: (r: Release) => <Mono>{r.version}</Mono> },
+              { key: 'arches', label: 'Architectures', render: (r: Release) => r.arches.join(', ') },
+              { key: 'sig', label: 'Signature', render: (r: Release) => r.verified ? <span className="text-good">Verified</span> : <span className="text-sev-medium" title="The signature does not verify against this server's release key. Collectors will refuse it.">Not verified</span> },
+              { key: 'src', label: '', render: (r: Release) => r.bundled ? <span className="text-ink-3">bundled</span> : null },
+            ]} />
+          )}
+        </div>
       </div>
     </Modal>
   );

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/bhd-cap/logged/internal/release"
 	"github.com/bhd-cap/logged/internal/schema"
 )
 
@@ -56,6 +58,9 @@ type Collector struct {
 	spoolMu       sync.Mutex
 	scan          *scanRunner
 	dir           *dirRunner
+	upd           *updater
+	stop          context.CancelFunc // ends Run (self-update restart)
+	restartReq    atomic.Bool
 }
 
 type runningInput struct {
@@ -107,6 +112,7 @@ func New(cfg *Config) (*Collector, error) {
 	}
 	c.scan = newScanRunner(c)
 	c.dir = newDirRunner(c)
+	c.upd = newUpdater(cfg, c.http, Version, release.TrustedKeys(), c.requestRestart)
 	return c, nil
 }
 
@@ -115,8 +121,28 @@ type managedConfig struct {
 	Inputs  []InputConfig `yaml:"inputs"`
 }
 
-// Run starts everything and blocks until ctx is cancelled.
+// requestRestart stops Run so the process exits with ErrRestart.
+func (c *Collector) requestRestart() {
+	c.restartReq.Store(true)
+	c.mu.Lock()
+	stop := c.stop
+	c.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+// Run starts everything and blocks until ctx is cancelled. It returns
+// ErrRestart when a self-update needs the process restarted.
 func (c *Collector) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c.mu.Lock()
+	c.stop = cancel
+	c.mu.Unlock()
+	if c.restartReq.Load() {
+		cancel()
+	}
 	for _, in := range c.cfg.Inputs {
 		c.startInput(ctx, in, false)
 	}
@@ -127,7 +153,8 @@ func (c *Collector) Run(ctx context.Context) error {
 		c.startInput(ctx, in, true)
 	}
 	var wg sync.WaitGroup
-	wg.Add(7)
+	wg.Add(8)
+	go func() { defer wg.Done(); c.upd.watchTrial(ctx) }()
 	go func() { defer wg.Done(); c.scan.loop(ctx) }()
 	go func() { defer wg.Done(); c.dir.relayLoop(ctx) }()
 	go func() { defer wg.Done(); c.dir.syncLoop(ctx) }()
@@ -144,6 +171,9 @@ func (c *Collector) Run(ctx context.Context) error {
 	c.mu.Unlock()
 	c.inputWG.Wait() // inputs save their positions on the way out
 	wg.Wait()
+	if c.restartReq.Load() {
+		return ErrRestart
+	}
 	return nil
 }
 
@@ -520,7 +550,7 @@ func (c *Collector) heartbeat(ctx context.Context) {
 	dirVer := c.dir.version
 	c.dir.mu.Unlock()
 	body, _ := json.Marshal(map[string]any{"version": Version, "hostname": host, "ip": localIP(), "config_version": ver, "scan_version": scanVer,
-		"directory_version": dirVer, "stats": st})
+		"directory_version": dirVer, "stats": st, "os": runtime.GOOS, "arch": runtime.GOARCH, "update": c.upd.status()})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.cfg.Cloud.URL, "/")+"/api/v1/collectors/heartbeat", bytes.NewReader(body))
 	if err != nil {
 		return
@@ -547,10 +577,13 @@ func (c *Collector) heartbeat(ctx context.Context) {
 		AuthRelay     bool            `json:"auth_relay"`
 		DirVersion    int             `json:"directory_version"`
 		Directory     json.RawMessage `json:"directory"`
+		Update        *updateOffer    `json:"update"`
 	}
+	c.upd.heartbeatOK() // the headend has this heartbeat: a new version's trial is over
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&hr); err != nil {
 		return
 	}
+	c.upd.offer(ctx, hr.Update)
 	c.dir.apply(hr.AuthRelay, hr.DirVersion, hr.Directory)
 	if hr.ScanVersion > 0 {
 		c.scan.apply(hr.ScanVersion, hr.Scan, hr.ScanRequest)
@@ -609,6 +642,7 @@ func (c *Collector) healthServer(ctx context.Context) {
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		st := c.stats()
 		st["version"] = Version
+		st["update"] = c.upd.status()
 		st["cloud_url"] = c.cfg.Cloud.URL
 		st["cloud_error"] = c.cloudErr.Load()
 		last := c.lastSendOK.Load()

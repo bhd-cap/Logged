@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -59,6 +60,15 @@ func main() {
 		level = slog.LevelDebug
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level})))
+	if !*check {
+		// A self-update on trial counts its starts here, before anything
+		// (configuration included) can fail, and rolls back after too many.
+		if err := collector.BootCheck(version); errors.Is(err, collector.ErrRestart) {
+			os.Exit(collector.RestartExitCode)
+		} else if err != nil {
+			slog.Error("self-update boot check", "err", err)
+		}
+	}
 	cfg, err := collector.LoadConfig(*cfgPath)
 	if err != nil {
 		slog.Error("invalid configuration", "err", err)
@@ -76,6 +86,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := c.Run(ctx); err != nil {
+		if errors.Is(err, collector.ErrRestart) {
+			slog.Info("collector stopped for a self-update restart")
+			os.Exit(collector.RestartExitCode)
+		}
 		slog.Error("collector stopped", "err", err)
 		os.Exit(1)
 	}

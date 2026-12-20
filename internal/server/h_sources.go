@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/bhd-cap/logged/internal/scanner"
 	"io"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/bhd-cap/logged/internal/connectors"
 	"github.com/bhd-cap/logged/internal/meta"
+	"github.com/bhd-cap/logged/internal/release"
 	"github.com/bhd-cap/logged/internal/schema"
 )
 
@@ -29,9 +31,17 @@ func (s *Server) listCollectors(w http.ResponseWriter, r *http.Request, rc *reqC
 		return err
 	}
 	now := time.Now()
+	var upd map[string]map[string]any
+	if rc.P.IsProvider() {
+		upd = s.collectorUpdateViews(r.Context(), cs)
+	}
 	out := make([]map[string]any, 0, len(cs))
 	for _, c := range cs {
-		out = append(out, map[string]any{"collector": c.Public(), "status": c.Status(now)})
+		row := map[string]any{"collector": c.Public(), "status": c.Status(now)}
+		if u := upd[c.ID]; u != nil {
+			row["update"] = u
+		}
+		out = append(out, row)
 	}
 	writeJSON(w, 200, map[string]any{"collectors": out})
 	return nil
@@ -120,9 +130,37 @@ func (s *Server) updateCollector(w http.ResponseWriter, r *http.Request, rc *req
 		Site   *string         `json:"site"`
 		Config *string         `json:"config"`
 		Scan   json.RawMessage `json:"scan"` // scanner.Settings, or null to remove; absent = unchanged
+		// self-update (provider staff only)
+		UpdateRing    *string `json:"update_ring"`
+		UpdateVersion *string `json:"update_version"`
+		UpdateRetry   bool    `json:"update_retry"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
+	}
+	var updDetail []string
+	if b.UpdateRing != nil || b.UpdateVersion != nil || b.UpdateRetry {
+		if err := requireProvider(rc); err != nil {
+			return err
+		}
+		ring, ver := c.UpdateRing, c.UpdateVersion
+		if b.UpdateRing != nil {
+			ring = *b.UpdateRing
+		}
+		if b.UpdateVersion != nil {
+			ver = *b.UpdateVersion
+		}
+		if err := s.checkAssignment(r.Context(), ring, ver); err != nil {
+			return err
+		}
+		if d := assignmentChange(c.UpdateRing, c.UpdateVersion, ring, ver); d != "" {
+			updDetail = append(updDetail, d)
+		}
+		c.UpdateRing, c.UpdateVersion = ring, ver
+		if b.UpdateRetry {
+			c.UpdateAttempt++
+			updDetail = append(updDetail, fmt.Sprintf("retry update (attempt %d)", c.UpdateAttempt))
+		}
 	}
 	if len(b.Scan) > 0 {
 		var set *scanner.Settings
@@ -164,7 +202,11 @@ func (s *Server) updateCollector(w http.ResponseWriter, r *http.Request, rc *req
 	if err := s.Meta.PutCollector(r.Context(), c); err != nil {
 		return err
 	}
-	s.audit(r, rc, c.TenantID, "update", "collector", c.ID, c.Name)
+	detail := c.Name
+	if len(updDetail) > 0 {
+		detail += ": collector updates: " + strings.Join(updDetail, ", ")
+	}
+	s.audit(r, rc, c.TenantID, "update", "collector", c.ID, detail)
 	writeJSON(w, 200, map[string]any{"collector": c.Public()})
 	return nil
 }
@@ -286,13 +328,16 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		Version          string              `json:"version"`
-		Hostname         string              `json:"hostname"`
-		IP               string              `json:"ip"`
-		ConfigVersion    int                 `json:"config_version"`
-		ScanVersion      int                 `json:"scan_version"`
-		DirectoryVersion int                 `json:"directory_version"`
-		Stats            meta.CollectorStats `json:"stats"`
+		Version          string                `json:"version"`
+		Hostname         string                `json:"hostname"`
+		IP               string                `json:"ip"`
+		ConfigVersion    int                   `json:"config_version"`
+		ScanVersion      int                   `json:"scan_version"`
+		DirectoryVersion int                   `json:"directory_version"`
+		Stats            meta.CollectorStats   `json:"stats"`
+		OS               string                `json:"os"`
+		Arch             string                `json:"arch"`
+		Update           *meta.CollectorUpdate `json:"update"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&b); err != nil {
 		writeErr(w, 400, "bad heartbeat")
@@ -303,10 +348,20 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if len(c.Stats.Sources) > 200 {
 		c.Stats.Sources = c.Stats.Sources[:200]
 	}
+	prevUpdate := c.Update
+	c.OS, c.Arch, c.Update = truncate(b.OS, 16), "", b.Update
+	if release.ValidArch(b.Arch) {
+		c.Arch = b.Arch
+	}
+	if u := c.Update; u != nil {
+		u.Mode, u.Reason, u.Key, u.State = truncate(u.Mode, 16), truncate(u.Reason, 300), truncate(u.Key, 200), truncate(u.State, 32)
+		u.From, u.To, u.Error = truncate(u.From, 64), truncate(u.To, 64), truncate(u.Error, 500)
+	}
 	if err := s.Meta.PutCollector(r.Context(), c); err != nil {
 		writeErr(w, 500, "internal error")
 		return
 	}
+	s.auditCollectorUpdate(r.Context(), r, c, prevUpdate)
 	resp := map[string]any{"server_time": time.Now().UTC(), "config_version": c.ConfigVersion, "collector_id": c.ID, "tenant_id": c.TenantID}
 	if c.ConfigVersion != b.ConfigVersion {
 		resp["config"] = c.Config
@@ -319,6 +374,9 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 		if ver != b.DirectoryVersion {
 			resp["directory"] = ds // null switches directory sync off
 		}
+	}
+	if off := s.offerFor(r.Context(), c, b.Version); off != nil {
+		resp["update"] = off
 	}
 	if c.ScanVersion > 0 {
 		resp["scan_version"] = c.ScanVersion

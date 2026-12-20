@@ -48,8 +48,12 @@ type Tenant struct {
 	ExternalRefs   map[string]string `json:"external_refs,omitempty"`
 	Contact        string            `json:"contact,omitempty"`
 	Notes          string            `json:"notes,omitempty"`
-	CreatedAt      time.Time         `json:"created_at"`
-	UpdatedAt      time.Time         `json:"updated_at"`
+	// Collector self-update: a rollout ring and/or a pinned version for this
+	// client's collectors (provider staff only; see server/h_updates.go).
+	UpdateRing    string    `json:"update_ring,omitempty"`
+	UpdateVersion string    `json:"update_version,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // User is a dashboard user (provider staff or client user).
@@ -174,6 +178,30 @@ type Collector struct {
 	ScanVersion int               `json:"scan_version"`
 	ScanRequest string            `json:"scan_request,omitempty"`
 	CreatedAt   time.Time         `json:"created_at"`
+
+	// Self-update. OS/Arch and Update are reported by the collector; the rest
+	// is set by provider staff. UpdateAttempt goes up when staff ask a
+	// collector to retry a version it rolled back or refused.
+	OS            string           `json:"os,omitempty"`
+	Arch          string           `json:"arch,omitempty"`
+	UpdateRing    string           `json:"update_ring,omitempty"`
+	UpdateVersion string           `json:"update_version,omitempty"`
+	UpdateAttempt int              `json:"update_attempt,omitempty"`
+	Update        *CollectorUpdate `json:"update,omitempty"`
+}
+
+// CollectorUpdate is the collector's self-update state from its last heartbeat.
+type CollectorUpdate struct {
+	Mode    string    `json:"mode"`             // self, container, disabled
+	Reason  string    `json:"reason,omitempty"` // why disabled
+	Key     string    `json:"key,omitempty"`    // trusted release key ids
+	State   string    `json:"state,omitempty"`  // downloading, restarting, updated, rolled_back, failed, image_update_needed
+	From    string    `json:"from,omitempty"`
+	To      string    `json:"to,omitempty"`
+	Error   string    `json:"error,omitempty"`
+	Attempt int       `json:"attempt,omitempty"`
+	At      time.Time `json:"at,omitzero"`
+	Blocked bool      `json:"blocked,omitempty"` // won't retry To until UpdateAttempt goes up
 }
 
 // Public strips the token hash.

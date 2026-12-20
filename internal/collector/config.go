@@ -27,6 +27,8 @@ type Config struct {
 	Filters []FilterRule  `yaml:"filters"`
 	// Scanner is used until the cloud sends central scan settings.
 	Scanner *scanner.Settings `yaml:"scanner"`
+	// Update controls centrally managed self-update (see update.go).
+	Update UpdateConfig `yaml:"update"`
 }
 
 // CloudConfig points at the Logged cloud.

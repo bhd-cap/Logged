@@ -1,6 +1,8 @@
 # Logged build targets. `make` builds the dashboard and both binaries into ./bin.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X main.version=$(VERSION)
+# Release public key(s) for collector self-update (base64, comma-separated).
+RELEASE_PUBKEY ?=
+LDFLAGS := -s -w -X main.version=$(VERSION) -X github.com/bhd-cap/logged/internal/release.PublicKeys=$(RELEASE_PUBKEY)
 GO      ?= go
 
 .PHONY: all web server collector test test-integration lint demo docker clean
@@ -23,6 +25,7 @@ collector-all:
 	for p in linux/amd64 linux/arm64 linux/arm; do \
 		os=$${p%/*}; arch=$${p#*/}; \
 		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/logged-collector-$$os-$$arch ./cmd/logged-collector; \
+		if [ -n "$(RELEASE_KEY)" ]; then $(GO) run ./cmd/logged-release sign -key $(RELEASE_KEY) -version $(VERSION) -arch $$arch bin/logged-collector-$$os-$$arch; fi; \
 	done
 
 test:
@@ -42,9 +45,11 @@ lint:
 demo: web server
 	./bin/logged-server --demo
 
+# Signs the bundled collector builds when RELEASE_KEY names the private key file.
 docker:
-	docker build -t logged-server:$(VERSION) -f Dockerfile .
-	docker build -t logged-collector:$(VERSION) -f Dockerfile.collector .
+	docker build -t logged-server:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg RELEASE_PUBKEY=$(RELEASE_PUBKEY) \
+		$(if $(RELEASE_KEY),--secret id=release_key,src=$(RELEASE_KEY)) -f Dockerfile .
+	docker build -t logged-collector:$(VERSION) --build-arg VERSION=$(VERSION) --build-arg RELEASE_PUBKEY=$(RELEASE_PUBKEY) -f Dockerfile.collector .
 
 clean:
 	rm -rf bin web/dist

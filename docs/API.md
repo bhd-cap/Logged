@@ -75,6 +75,7 @@ The same language is used in the dashboard search bar, saved searches and schedu
 | Alerts and incidents | `GET /tenants/{c}/alerts`, `GET/PATCH /tenants/{c}/alerts/{id}`, `GET /tenants/{c}/incidents`, `GET/PATCH /tenants/{c}/incidents/{id}`, `POST …/incidents/{id}/comments` |
 | Detections | `GET/POST /rules`, `POST /rules/validate`, `GET/PUT/PATCH/DELETE /rules/{id}`, `POST /tenants/{c}/rules/{id}/backtest` |
 | Collectors | `GET /collectors`, `GET/POST /tenants/{c}/collectors`, `PATCH/DELETE …/collectors/{id}`, `POST …/collectors/{id}/rotate` |
+| Collector updates (provider) | `GET/PUT /collector-updates` (rings), `PUT /tenants/{c}/collector-update` (client ring/pin), `PATCH …/collectors/{id}` `{"update_ring", "update_version", "update_retry"}`, `POST /collector-releases` (signed build upload); see [DEPLOYMENT.md](DEPLOYMENT.md#collector-updates) |
 | Connectors | `GET /connector-types`, `GET/POST /connectors`, `PATCH/DELETE /connectors/{id}`, `POST /connectors/{id}/run` |
 | Ingest | `POST /tenants/{c}/ingest/events?format=json\|raw\|event`, `POST /tenants/{c}/ingest/webhook/{source}` |
 | AI assistant | `POST /tenants/{c}/incidents/{id}/ai-summary`, `POST /tenants/{c}/ai/query`, settings ([AI.md](AI.md#for-developers)) |

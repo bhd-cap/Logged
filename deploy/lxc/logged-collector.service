@@ -9,7 +9,9 @@ Type=simple
 User=logged
 Group=logged
 EnvironmentFile=-/etc/logged/collector.env
-ExecStart=/usr/local/bin/logged-collector -config /etc/logged/collector.yaml
+# The binary lives under /var/lib/logged so the service can replace it with a
+# signed update (ProtectSystem=strict leaves only ReadWritePaths writable).
+ExecStart=/var/lib/logged/bin/logged-collector -config /etc/logged/collector.yaml
 Restart=always
 RestartSec=5
 AmbientCapabilities=CAP_NET_BIND_SERVICE

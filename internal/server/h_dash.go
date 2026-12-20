@@ -364,9 +364,17 @@ func (s *Server) sources(w http.ResponseWriter, r *http.Request, rc *reqCtx) err
 			"eps": row.Values["count"] / to.Sub(from).Seconds(), "status": status})
 	}
 	collectors, _ := s.Meta.ListCollectors(r.Context(), rc.MS)
+	var upd map[string]map[string]any
+	if rc.P.IsProvider() {
+		upd = s.collectorUpdateViews(r.Context(), collectors)
+	}
 	var cols []map[string]any
 	for _, c := range collectors {
-		cols = append(cols, map[string]any{"collector": c.Public(), "status": c.Status(now)})
+		row := map[string]any{"collector": c.Public(), "status": c.Status(now)}
+		if u := upd[c.ID]; u != nil {
+			row["update"] = u
+		}
+		cols = append(cols, row)
 	}
 	conns, _ := s.Meta.ListConnectors(r.Context(), rc.MS)
 	var cs []map[string]any

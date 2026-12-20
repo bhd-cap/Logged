@@ -193,6 +193,7 @@ func run(demoMode bool, listen string) error {
 		MaxRetentionDays: envInt("LOGGED_MAX_RETENTION_DAYS", 3650), RulesDir: env("LOGGED_RULES_DIR", ""), TrustProxy: envBool("LOGGED_TRUST_PROXY", false),
 		MetricsToken:   env("LOGGED_METRICS_TOKEN", ""),
 		DownloadsDir:   env("LOGGED_DOWNLOADS_DIR", "/usr/share/logged/downloads"),
+		ReleasesDir:    env("LOGGED_RELEASES_DIR", "/var/lib/logged/releases"),
 		FrameAncestors: strings.FieldsFunc(env("LOGGED_FRAME_ANCESTORS", ""), func(r rune) bool { return r == ',' || r == ' ' })}
 	srv := server.New(cfg, m, st, pipe, eng, corr, nd, conns, sess, entra, version)
 	// CVE matching for scanner results: Shodan CVEDB by default (free, no key);

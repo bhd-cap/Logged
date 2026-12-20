@@ -5,7 +5,12 @@
 services:
   server:
     image: ghcr.io/bhd-cap/logged-server:latest
-    build: {context: ../.., dockerfile: Dockerfile}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      # Set LOGGED_VERSION to `git describe` and LOGGED_RELEASE_PUBKEY to the
+      # release public key when building here (see docs/DEPLOYMENT.md).
+      args: {VERSION: "${LOGGED_VERSION:-dev}", RELEASE_PUBKEY: "${LOGGED_RELEASE_PUBKEY:-}"}
     restart: unless-stopped
     env_file: .env
     environment:
@@ -22,6 +27,7 @@ services:
     volumes:
       - ./geoip:/geoip:ro          # optional GeoLite2-City.mmdb, see docs/DEPLOYMENT.md
       - ./rules:/rules:ro          # optional extra detection rules (LOGGED_RULES_DIR=/rules)
+      - releases:/var/lib/logged/releases  # signed collector builds kept across upgrades
     logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}
 
   clickhouse:
@@ -69,6 +75,7 @@ services:
     depends_on: [server]
 
 volumes:
+  releases: {}
   clickhouse: {}
   postgres: {}
   caddy: {}
