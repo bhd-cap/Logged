@@ -107,7 +107,7 @@ export function Entity() {
         actions={can('events:read') && data ? <button className="text-sky text-[13px] hover:underline" onClick={() => nav(tenantPath(tenant, '/search') + `?q=${encodeURIComponent(data.query)}&range=${range}`)}>Search these events</button> : null} />
       <ErrorNote error={error} />
       <Loading loading={loading && !!data}>
-        {data && !data.summary.events && !data.alerts.length ? <Empty title={`No activity for this ${label[kind]?.toLowerCase() ?? 'entity'}`}>Try a longer time range. Hosts and users match partially, addresses and hashes exactly.</Empty> : (
+        {data && !data.summary.events && !data.alerts?.length ? <Empty title={`No activity for this ${label[kind]?.toLowerCase() ?? 'entity'}`}>Try a longer time range. Hosts and users match partially, addresses and hashes exactly.</Empty> : (
           <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-4">
             <div className="flex flex-col gap-4 min-w-0">
               <Panel title={`${compact(data?.summary.events ?? 0)} events`}>
@@ -122,7 +122,7 @@ export function Entity() {
                 ))}
               </div>
             </div>
-            <Panel title="Related alerts" aside={<span>{data?.alerts.length ?? 0}</span>}>
+            <Panel title="Related alerts" aside={<span>{data?.alerts?.length ?? 0}</span>}>
               <ul>
                 {(data?.alerts ?? []).map((a) => (
                   <li key={a.id} className="border-b border-line/60 last:border-0">
@@ -132,7 +132,7 @@ export function Entity() {
                     </button>
                   </li>
                 ))}
-                {!data?.alerts.length && <li className="text-[13px] text-ink-2 py-4">No alerts involve this {label[kind]?.toLowerCase()}.</li>}
+                {!data?.alerts?.length && <li className="text-[13px] text-ink-2 py-4">No alerts involve this {label[kind]?.toLowerCase()}.</li>}
               </ul>
             </Panel>
           </div>

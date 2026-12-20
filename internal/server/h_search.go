@@ -358,7 +358,7 @@ func (s *Server) entity(w http.ResponseWriter, r *http.Request, rc *reqCtx) erro
 		return err
 	}
 	lv := strings.ToLower(value)
-	var related []meta.Alert
+	related := []meta.Alert{} // never null in JSON: the dashboard reads alerts.length
 	for _, a := range alerts {
 		for _, v := range a.Entities[kind] {
 			if v == lv || (kind == "user" && v == schema.NormalizeUser(lv)) || (kind == "host" && v == schema.NormalizeHost(lv)) {
