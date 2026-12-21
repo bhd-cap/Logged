@@ -150,6 +150,14 @@ paths:
     get: {summary: ATT&CK tactic coverage (rules) vs activity (alerts), parameters: [{$ref: "#/components/parameters/tenant"}], responses: {"200": {description: OK}}}
   /tenants/{tenant}/entities/{kind}/{value}:
     get: {summary: Entity investigation (ip, user, host, domain, hash), parameters: [{$ref: "#/components/parameters/tenant"}, {name: kind, in: path, required: true, schema: {type: string}}, {name: value, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
+  /tenants/{tenant}/ip-details:
+    post:
+      summary: "Details for up to 30 addresses: owner (RDAP), names (public DNS, or the client's DNS through its collector), network kind, location, threat intel, scanner asset, 30-day activity, incidents and notes"
+      parameters: [{$ref: "#/components/parameters/tenant"}]
+      requestBody: {content: {application/json: {schema: {type: object, required: [ips], properties: {ips: {type: array, maxItems: 30, items: {type: string}}, exclude_incident: {type: string}}}}}}
+      responses: {"200": {description: OK}}
+  /tenants/{tenant}/ip/{ip}:
+    get: {summary: Details for one address (as ip-details), parameters: [{$ref: "#/components/parameters/tenant"}, {name: ip, in: path, required: true, schema: {type: string}}, {name: exclude_incident, in: query, schema: {type: string}}], responses: {"200": {description: OK}}}
   /tenants/{tenant}/alerts:
     get:
       summary: List alerts

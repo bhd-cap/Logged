@@ -4,7 +4,9 @@ import { useApi, tenantPath, type Hist, type Alert } from '../lib/api';
 import { useRange, useSession } from '../lib/session';
 import { compact, stamp, sourceLabel, rangeLabel, titleCase, ago } from '../lib/format';
 import { PageHead, useTenant } from '../components/Shell';
-import { Panel, Loading, ErrorNote, Mono, Sev, Table, Status, Empty } from '../components/ui';
+import { Panel, Loading, ErrorNote, Mono, Sev, Table, Status, Empty, Segmented } from '../components/ui';
+import { AddressDetails } from '../components/ipinfo';
+import { CountryDrawer } from '../components/countrydrawer';
 import { Lines, RankBars, SLOTS, StackedColumns, categoryColor, foldCategories } from '../components/charts';
 
 const WorldMap = lazy(() => import('../components/WorldMap'));
@@ -22,6 +24,8 @@ export function Identity() {
   const nav = useNavigate();
   const { data, error, loading } = useApi<IdentityData>(`/api/v1/tenants/${tenant}/identity?range=${range}`, [], 60000);
   const entity = (kind: string, v: string) => nav(tenantPath(tenant, `/entities/${kind}/${encodeURIComponent(v)}`));
+  const [country, setCountry] = useState<{ code: string; name: string } | null>(null);
+  const [mapOf, setMapOf] = useState<'success' | 'failure'>('success');
   const fails = (data?.outcomes?.series ?? []).find((s) => s.name === 'failure')?.total ?? 0;
   const oks = (data?.outcomes?.series ?? []).find((s) => s.name === 'success')?.total ?? 0;
   return (
@@ -45,9 +49,13 @@ export function Identity() {
           <Panel title="Sources of failed sign-ins">
             <RankBars rows={data?.top_failed_sources ?? []} label={(r) => <Mono>{r.src_ip}</Mono>} sub={(r) => `${r.src_country || 'unknown'}, ${r.users} account${r.users === 1 ? '' : 's'}`} value={(r) => r.count} color={SLOTS[1]} onPick={(r) => entity('ip', r.src_ip)} />
           </Panel>
-          <Panel title="Where users sign in from">
+          <Panel title="Where users sign in from" aside={<>
+            <span className="hidden md:inline text-[12.5px] text-ink-3">Click a country for details</span>
+            <Segmented label="Sign-ins to map" value={mapOf} onChange={setMapOf} options={[{ value: 'success', label: 'Successful' }, { value: 'failure', label: 'Failed' }]} />
+          </>}>
             <Suspense fallback={<div className="h-[300px]" />}>
-              <WorldMap rows={(data?.success_countries ?? []).filter((r) => r.src_country).map((r) => ({ code: r.src_country, value: r.count }))} label="successful sign-ins" />
+              <WorldMap rows={((mapOf === 'success' ? data?.success_countries : data?.failure_countries) ?? []).filter((r) => r.src_country).map((r) => ({ code: r.src_country, value: r.count }))}
+                label={mapOf === 'success' ? 'successful sign-ins' : 'failed sign-ins'} onPick={(code, name) => setCountry({ code, name })} />
             </Suspense>
           </Panel>
           <Panel title="Risky sign-ins" aside={<span>Flagged by Entra ID Protection</span>}>
@@ -76,6 +84,7 @@ export function Identity() {
           ]} />
         </Panel>
       </Loading>
+      {country && <CountryDrawer tenant={tenant} code={country.code} name={country.name} view="signins" range={range} onClose={() => setCountry(null)} />}
     </div>
   );
 }
@@ -106,6 +115,7 @@ export function Entity() {
         sub={`${label[kind] ?? kind}, ${rangeLabel(range).toLowerCase()}${data?.summary.first_seen ? `. First seen ${ago(data.summary.first_seen)}, last seen ${ago(data.summary.last_seen)}.` : ''}`}
         actions={can('events:read') && data ? <button className="text-sky text-[13px] hover:underline" onClick={() => nav(tenantPath(tenant, '/search') + `?q=${encodeURIComponent(data.query)}&range=${range}`)}>Search these events</button> : null} />
       <ErrorNote error={error} />
+      {kind === 'ip' && <div className="mb-4"><AddressDetails tenant={tenant} ip={value} /></div>}
       <Loading loading={loading && !!data}>
         {data && !data.summary.events && !data.alerts?.length ? <Empty title={`No activity for this ${label[kind]?.toLowerCase() ?? 'entity'}`}>Try a longer time range. Hosts and users match partially, addresses and hashes exactly.</Empty> : (
           <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-4">

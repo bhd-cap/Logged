@@ -395,22 +395,7 @@ func (g *Generator) heartbeats(ctx context.Context) {
 
 func (g *Generator) pick(s []string) string { return s[g.r.Intn(len(s))] }
 
-func (g *Generator) hostIP(t *Tenant, host string) string {
-	h := 0
-	for _, c := range host {
-		h = h*31 + int(c)
-	}
-	if h < 0 {
-		h = -h
-	}
-	subnet := 2
-	for _, s := range t.Servers {
-		if s == host {
-			subnet = 1
-		}
-	}
-	return fmt.Sprintf("%s.%d.%d", t.Net, subnet, 10+h%200)
-}
+func (g *Generator) hostIP(t *Tenant, host string) string { return hostAddr(t, host) }
 
 // diurnal scales activity: quiet nights and weekends, busy business hours (US Central).
 func diurnal(at time.Time) float64 {

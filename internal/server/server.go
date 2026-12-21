@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/bhd-cap/logged/internal/ai"
+	"github.com/bhd-cap/logged/internal/enrich"
 	"github.com/bhd-cap/logged/internal/intelfeed"
 	"github.com/bhd-cap/logged/internal/mailer"
 	"io"
@@ -95,6 +96,14 @@ type Server struct {
 	entraClients sync.Map // settings -> *auth.Entra
 	relay        *authRelay
 
+	// IP details: OwnerHook replaces registry (RDAP) lookups, PublicNames
+	// public reverse DNS and InternalNames the client's own DNS servers
+	// (demo and tests).
+	OwnerHook     func(ctx context.Context, ip string) (*enrich.Owner, error)
+	PublicNames   func(ctx context.Context, ip string) []string
+	InternalNames func(ctx context.Context, tenant string, ips []string) map[string][]string
+	ipx           *ipEnricher
+
 	ssoMu         sync.Mutex
 	ssoClients    sync.Map // issuer|client|secret|scopes -> *auth.OIDC
 	discoverLimit *auth.Limiter
@@ -128,7 +137,7 @@ func New(cfg Config, m *meta.Meta, st store.EventStore, pipe *ingest.Pipeline, e
 		cfg.MaxBodyBytes = 64 << 20
 	}
 	s := &Server{Cfg: cfg, Meta: m, Store: st, Pipe: pipe, Engine: eng, Corr: corr, Notify: nd, Conns: conns, Sessions: sess,
-		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), discoverLimit: auth.NewLimiter(30, time.Minute), aiLimit: auth.NewLimiter(20, time.Minute), relay: newAuthRelay(),
+		Entra: entra, Version: version, Started: time.Now(), loginLimit: auth.NewLimiter(10, time.Minute), discoverLimit: auth.NewLimiter(30, time.Minute), aiLimit: auth.NewLimiter(20, time.Minute), relay: newAuthRelay(), ipx: newIPEnricher(),
 		mux: http.NewServeMux()}
 	if conns != nil {
 		conns.Identities = s.onDirectorySync
@@ -483,6 +492,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/v1/collectors/scan-results", s.scanResults)
 	m.HandleFunc("GET /api/v1/collectors/auth-wait", s.collectorAuthWait)
 	m.HandleFunc("POST /api/v1/collectors/auth-result", s.collectorAuthResult)
+	m.HandleFunc("POST /api/v1/collectors/dns-result", s.collectorAuthResult)
 	m.HandleFunc("POST /api/v1/collectors/directory", s.collectorDirectory)
 	s.route("POST /api/v1/ingest/events", auth.PermIngest, s.ingestEvents)
 	s.route("POST /api/v1/tenants/{tenant}/ingest/events", auth.PermIngest, s.ingestEvents)
@@ -505,6 +515,8 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/tenants/{tenant}/sources", auth.PermSourcesRead, s.sources)
 	s.route("GET /api/v1/tenants/{tenant}/mitre", auth.PermAlertsRead, s.mitre)
 	s.route("GET /api/v1/tenants/{tenant}/entities/{kind}/{value}", auth.PermEventsRead, s.entity)
+	s.route("POST /api/v1/tenants/{tenant}/ip-details", auth.PermEventsRead, s.ipDetails)
+	s.route("GET /api/v1/tenants/{tenant}/ip/{ip}", auth.PermEventsRead, s.ipDetail)
 
 	// search
 	s.route("POST /api/v1/tenants/{tenant}/search", auth.PermEventsRead, s.search)

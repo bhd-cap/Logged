@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useApi, tenantPath, type Hist, type Alert } from '../lib/api';
 import { useRange, useSession } from '../lib/session';
@@ -6,6 +6,7 @@ import { bytes, compact, stamp, sourceLabel, rangeLabel, ago } from '../lib/form
 import { PageHead, useTenant } from '../components/Shell';
 import { Panel, Loading, ErrorNote, Mono, Sev, Table } from '../components/ui';
 import { Lines, RankBars, SLOTS, StackedColumns } from '../components/charts';
+import { CountryDrawer, type CountryView } from '../components/countrydrawer';
 
 const WorldMap = lazy(() => import('../components/WorldMap'));
 
@@ -27,6 +28,7 @@ export default function Network() {
   const { data, error, loading } = useApi<NDR>(`/api/v1/tenants/${tenant}/ndr?range=${range}`, [], 60000);
   const search = (q: string) => nav(tenantPath(tenant, '/search') + `?q=${encodeURIComponent(q)}&range=${range}`);
   const entity = (kind: string, v: string) => nav(tenantPath(tenant, `/entities/${kind}/${encodeURIComponent(v)}`));
+  const [country, setCountry] = useState<{ code: string; name: string; view: CountryView } | null>(null);
   const dirs = data?.directions ?? [];
   const totalOut = dirs.reduce((a, d) => a + (d.bytes_out ?? 0), 0);
 
@@ -59,14 +61,16 @@ export default function Network() {
           <Panel title="Blocked connections">
             <StackedColumns hist={data?.denied ?? null} colors={(n) => DIRECTION_HUE[n] ?? '#55627a'} height={210} />
           </Panel>
-          <Panel title="Where traffic goes" aside={<span>Outbound, by destination country</span>}>
+          <Panel title="Where traffic goes" aside={<span>Outbound, by destination country. Click a country for details</span>}>
             <Suspense fallback={<div className="h-[300px]" />}>
-              <WorldMap rows={(data?.dst_countries ?? []).filter((r) => r.dst_country).map((r) => ({ code: r.dst_country, value: r.count }))} label="connections" />
+              <WorldMap rows={(data?.dst_countries ?? []).filter((r) => r.dst_country).map((r) => ({ code: r.dst_country, value: r.count }))} label="connections"
+                onPick={(code, name) => setCountry({ code, name, view: 'outbound' })} />
             </Suspense>
           </Panel>
-          <Panel title="Where inbound traffic comes from" aside={<span>Allowed and blocked, by source country</span>}>
+          <Panel title="Where inbound traffic comes from" aside={<span>Allowed and blocked, by source country. Click a country for details</span>}>
             <Suspense fallback={<div className="h-[300px]" />}>
-              <WorldMap rows={(data?.src_countries_inbound ?? []).filter((r) => r.src_country).map((r) => ({ code: r.src_country, value: r.count }))} label="inbound attempts" />
+              <WorldMap rows={(data?.src_countries_inbound ?? []).filter((r) => r.src_country).map((r) => ({ code: r.src_country, value: r.count }))} label="inbound attempts"
+                onPick={(code, name) => setCountry({ code, name, view: 'inbound' })} />
             </Suspense>
           </Panel>
           <Panel title="Top talkers" aside={<span>Internal hosts by data sent</span>}>
@@ -113,6 +117,7 @@ export default function Network() {
           ]} />
         </Panel>
       </Loading>
+      {country && <CountryDrawer tenant={tenant} code={country.code} name={country.name} view={country.view} range={range} onClose={() => setCountry(null)} />}
     </div>
   );
 }

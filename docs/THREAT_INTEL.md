@@ -79,3 +79,7 @@ These apply only on first start, before any feed is configured in the dashboard.
 | `GET /api/v1/intel/threats/indicators?threat=` | A threat's staged indicators |
 | `POST /api/v1/intel/apply` | `{threats: [...], tenant_ids: [] (all clients), ttl_days?, automatic?}`, or `{feed, all: true, …}` to apply a whole feed |
 | `POST /api/v1/intel/withdraw` | `{threat, tenant_ids?}` |
+
+## Using matches in rules and search
+
+Each event that matches an indicator when it arrives is tagged with `attrs.intel_threat`, `attrs.intel_source`, `attrs.intel_type`, `attrs.intel_value` and `attrs.intel_severity`. Search on them (`attrs.intel_threat:*cobalt*`), or build rules on them in the rule builder, for example *allowed connections to any threat* or *only this threat family* ([DETECTIONS.md](DETECTIONS.md#detection-syntax)).

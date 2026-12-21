@@ -29,9 +29,10 @@ type authRelay struct {
 }
 
 type relayJob struct {
-	req       directory.AuthRequest
+	id        string
+	payload   map[string]any // what the collector receives
 	collector string
-	done      chan directory.AuthResult
+	done      chan json.RawMessage
 }
 
 func newAuthRelay() *authRelay {
@@ -68,10 +69,11 @@ func (a *authRelay) park(ctx context.Context, collector string) *relayJob {
 	}
 }
 
-// dispatch hands a sign-in to one of the collectors and waits for the answer.
-func (a *authRelay) dispatch(ctx context.Context, collectors []string, req directory.AuthRequest) (directory.AuthResult, error) {
-	req.ID = auth.RandomString(24)
-	job := &relayJob{req: req, done: make(chan directory.AuthResult, 1)}
+// dispatch hands a job to one of the collectors and waits for the answer.
+// build makes the payload from the job id.
+func (a *authRelay) dispatch(ctx context.Context, collectors []string, build func(id string) map[string]any) (json.RawMessage, error) {
+	id := auth.RandomString(24)
+	job := &relayJob{id: id, payload: build(id), done: make(chan json.RawMessage, 1)}
 	// a collector between two long-polls reconnects within a moment
 	deadline := time.Now().Add(3 * time.Second)
 	for {
@@ -81,7 +83,7 @@ func (a *authRelay) dispatch(ctx context.Context, collectors []string, req direc
 				ch := list[0]
 				a.waiting[c] = list[1:]
 				job.collector = c
-				a.pending[req.ID] = job
+				a.pending[id] = job
 				ch <- job
 				break
 			}
@@ -91,31 +93,31 @@ func (a *authRelay) dispatch(ctx context.Context, collectors []string, req direc
 			break
 		}
 		if time.Now().After(deadline) {
-			return directory.AuthResult{}, errNoRelay
+			return nil, errNoRelay
 		}
 		select {
 		case <-ctx.Done():
-			return directory.AuthResult{}, ctx.Err()
+			return nil, ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 	defer func() {
 		a.mu.Lock()
-		delete(a.pending, req.ID)
+		delete(a.pending, id)
 		a.mu.Unlock()
 	}()
 	select {
 	case res := <-job.done:
 		return res, nil
 	case <-ctx.Done():
-		return directory.AuthResult{}, errors.New("the directory didn't answer in time")
+		return nil, errors.New("the collector didn't answer in time")
 	}
 }
 
-// complete delivers a collector's answer to the waiting sign-in.
-func (a *authRelay) complete(collector string, res directory.AuthResult) bool {
+// complete delivers a collector's answer to the waiting request.
+func (a *authRelay) complete(collector, id string, res json.RawMessage) bool {
 	a.mu.Lock()
-	job := a.pending[res.ID]
+	job := a.pending[id]
 	a.mu.Unlock()
 	if job == nil || job.collector != collector { // only the collector that got the job may answer it
 		return false
@@ -128,7 +130,7 @@ func (a *authRelay) complete(collector string, res directory.AuthResult) bool {
 	}
 }
 
-// GET /api/v1/collectors/auth-wait — a collector's long-poll for sign-ins (collector token).
+// GET /api/v1/collectors/auth-wait — a collector's long-poll for sign-ins and DNS lookups (collector token).
 func (s *Server) collectorAuthWait(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Meta.VerifyCollectorToken(r.Context(), bearer(r))
 	if err != nil {
@@ -147,30 +149,40 @@ func (s *Server) collectorAuthWait(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"request": job.req})
+	writeJSON(w, 200, job.payload)
 }
 
-// POST /api/v1/collectors/auth-result — the collector's answer.
+// POST /api/v1/collectors/auth-result (and dns-result) — the collector's answer.
 func (s *Server) collectorAuthResult(w http.ResponseWriter, r *http.Request) {
 	c, err := s.Meta.VerifyCollectorToken(r.Context(), bearer(r))
 	if err != nil {
 		writeErr(w, 401, "invalid collector token")
 		return
 	}
-	var res directory.AuthResult
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&res); err != nil || res.ID == "" {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	var head struct {
+		ID string `json:"id"`
+	}
+	if err != nil || json.Unmarshal(raw, &head) != nil || head.ID == "" {
 		writeErr(w, 400, "bad result")
 		return
 	}
-	if !s.relay.complete(c.ID, res) {
+	if !s.relay.complete(c.ID, head.ID, raw) {
 		writeErr(w, 404, "no such sign-in (it may have timed out)")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// relaysFor reports whether any enabled AD connection uses this collector.
+// relaysFor reports whether this collector should keep a long-poll open:
+// an enabled AD connection uses it, or its client has internal DNS servers
+// for reverse lookups.
 func (s *Server) relaysFor(ctx context.Context, collectorID, tenant string) bool {
+	if tenant != "" {
+		if t, err := s.Meta.GetTenant(ctx, meta.AllScope, tenant); err == nil && len(t.DNSServers) > 0 {
+			return true
+		}
+	}
 	st := s.loadSSO(ctx)
 	for _, c := range st.Connections {
 		if c.Type == "ad" && c.Enabled && (c.TenantID == "" || c.TenantID == tenant) {

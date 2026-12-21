@@ -25,6 +25,7 @@ type tenantBody struct {
 	EntraTenantIDs *[]string          `json:"entra_tenant_ids"`
 	EmailDomains   *[]string          `json:"email_domains"`
 	Networks       *[]string          `json:"networks"`
+	DNSServers     *[]string          `json:"dns_servers"`
 	AllowJIT       *bool              `json:"allow_jit"`
 	DefaultRole    *string            `json:"default_role"`
 	ExternalRefs   *map[string]string `json:"external_refs"`
@@ -73,6 +74,30 @@ func (s *Server) applyTenant(t *meta.Tenant, b tenantBody) error {
 			return errf(400, "too many domains")
 		}
 		t.EmailDomains = *b.EmailDomains
+	}
+	if b.DNSServers != nil {
+		if len(*b.DNSServers) > 5 {
+			return errf(400, "list up to five DNS servers")
+		}
+		var servers []string
+		for _, d := range *b.DNSServers {
+			d = strings.TrimSpace(d)
+			if d == "" {
+				continue
+			}
+			host := d
+			if h, port, err := net.SplitHostPort(d); err == nil {
+				if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+					return errf(400, "%q has a bad port", d)
+				}
+				host = h
+			}
+			if net.ParseIP(host) == nil {
+				return errf(400, "%q isn't an IP address (with an optional :port)", d)
+			}
+			servers = append(servers, d)
+		}
+		t.DNSServers = servers
 	}
 	if b.Networks != nil {
 		if len(*b.Networks) > 500 {

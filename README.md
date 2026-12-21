@@ -56,7 +56,8 @@ Open http://localhost:8080 and pick a demo user. "Avery Stone" is the SOC lead a
 | [Entra ID setup](docs/ENTRA_SETUP.md) | App registration, app roles, staff vs. client users |
 | [Users and sign-in](docs/USERS_AND_SIGNIN.md) | Invitations, email gateway (SMTP or Microsoft 365), local accounts with MFA, Google / Okta / OIDC sign-in, Duo |
 | [Integrations](docs/INTEGRATIONS.md) | Per-device and per-vendor setup, OneVision, XDR/SOAR |
-| [Detections](docs/DETECTIONS.md) | Rule format, analytics, writing and testing rules |
+| [Investigating](docs/INVESTIGATION.md) | Address details on incidents (owner, DNS names, threat intel, activity), client DNS servers, clickable maps |
+| [Detections](docs/DETECTIONS.md) | Rule builder, rule format, analytics, writing and testing rules |
 | [AI assistant](docs/AI.md) | Claude, OpenRouter or a local model for incident summaries and plain-English search |
 | [Threat intel](docs/THREAT_INTEL.md) | Feed catalog, top threats, applying to all or chosen clients, automatic apply |
 | [Scanning](docs/SCANNING.md) | Network vulnerability scanning: what it checks, safety limits, CVE matching, finding lifecycle |

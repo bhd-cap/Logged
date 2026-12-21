@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api, useApi, KILL_CHAIN, type Event } from '../lib/api';
 import { tacticLabel } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -6,6 +7,7 @@ import { SEV_NAME } from '../lib/format';
 import { PageHead, useTenant } from '../components/Shell';
 import { Panel, Sev, Status, Loading, ErrorNote, Button, Input, Segmented, Drawer, Textarea, toast, Mono, Select } from '../components/ui';
 import { EventRow } from './Search';
+import { RuleBuilder, emptyDraft, draftFromParams, type Draft } from '../components/rulebuilder';
 
 interface Rule {
   id: string; tenant_id: string; name: string; description?: string; type: string; severity: number; enabled: boolean; built_in: boolean;
@@ -30,26 +32,32 @@ entities: [host, user]
 dedup: 2h
 `;
 
-function RuleEditor({ rule, onClose, onSaved }: { rule: Rule | null; onClose: () => void; onSaved: () => void }) {
+function RuleEditor({ rule, start, onClose, onSaved }: { rule: Rule | null; start?: Draft | null; onClose: () => void; onSaved: () => void }) {
   const tenant = useTenant();
-  const { can } = useSession();
+  const { can, me } = useSession();
+  const [mode, setMode] = useState<'builder' | 'yaml'>(rule ? 'yaml' : 'builder');
   const [src, setSrc] = useState(rule?.source ?? TEMPLATE);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [scope, setScope] = useState(rule?.tenant_id ?? '');
   const [check, setCheck] = useState<any>(null);
   const [bt, setBt] = useState<{ matches: number; events: Event[]; query: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const write = can('rules:write');
+  const initial = useMemo(() => start ?? emptyDraft(tenant !== 'all' ? tenant : ''), [start, tenant]);
+  const tenants = (me?.tenants ?? []).map((t) => ({ id: t.ID, name: t.Name }));
   const validate = async () => setCheck(await api('/api/v1/rules/validate', { method: 'POST', body: { source: src } }));
   const backtest = async () => {
     setBusy(true);
     try {
-      const t = tenant === 'all' ? 'all' : tenant;
+      const t = scope || (tenant === 'all' ? 'all' : tenant);
       setBt(await api(`/api/v1/tenants/${t}/rules/${rule?.id ?? 'draft'}/backtest?range=7d&limit=25`, { method: 'POST', body: { source: src } }));
     } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
   const save = async () => {
+    if (mode === 'builder' && problems.length) { toast(problems[0], 'err'); return; }
     try {
       if (rule) await api(`/api/v1/rules/${rule.id}`, { method: 'PUT', body: { source: src } });
-      else await api('/api/v1/rules', { method: 'POST', body: { source: src } });
+      else await api('/api/v1/rules', { method: 'POST', body: { source: src, ...(scope ? { tenant_id: scope } : {}) } });
       toast(rule ? 'Rule saved' : 'Rule created');
       onSaved();
       onClose();
@@ -59,10 +67,27 @@ function RuleEditor({ rule, onClose, onSaved }: { rule: Rule | null; onClose: ()
     <Drawer open onClose={onClose} width={900} title={<div><h2 className="text-[18px] font-semibold">{rule ? rule.name : 'New detection rule'}</h2>
       <p className="text-[13px] text-ink-2">YAML with a Sigma-compatible detection block. Types: match, threshold, sequence, scheduled.{rule?.built_in ? ' Saving a built-in rule makes it a custom copy.' : ''}</p></div>}>
       <div className="flex flex-col gap-3">
-        <Textarea value={src} onChange={(e) => { setSrc(e.target.value); setCheck(null); }} rows={22} spellCheck={false} readOnly={!write} className="font-mono text-[12.5px] leading-[1.55]" aria-label="Rule YAML" />
+        {!rule && (
+          <div className="flex items-center gap-3">
+            <Segmented label="Editor" value={mode} onChange={setMode} options={[{ value: 'builder', label: 'Builder' }, { value: 'yaml', label: 'YAML' }]} />
+            <span className="text-[12.5px] text-ink-3">{mode === 'builder' ? 'The builder writes the YAML; switch to YAML to see or fine-tune it.' : 'Changes here aren\'t copied back into the builder.'}</span>
+          </div>
+        )}
+        {mode === 'builder' && !rule ? (
+          <>
+            <RuleBuilder initial={initial} tenants={tenants} onYAML={(y, p, d) => { setSrc(y); setProblems(p); setScope(d.tenant); setCheck(null); }} />
+            <details className="rounded border border-line">
+              <summary className="cursor-pointer px-3 py-2 text-[13px] text-ink-2">Generated YAML</summary>
+              <pre className="px-3 pb-3 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap text-ink-2">{src}</pre>
+            </details>
+            {!!problems.length && <ul className="text-[13px] text-sev-medium list-disc pl-5">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+          </>
+        ) : (
+          <Textarea value={src} onChange={(e) => { setSrc(e.target.value); setCheck(null); }} rows={22} spellCheck={false} readOnly={!write} className="font-mono text-[12.5px] leading-[1.55]" aria-label="Rule YAML" />
+        )}
         <div className="flex flex-wrap gap-2">
           <Button onClick={validate}>Validate</Button>
-          <Button onClick={backtest} disabled={busy || !can('events:read')}>{busy ? 'Running' : 'Test against last 7 days'}</Button>
+          <Button onClick={backtest} disabled={busy || !can('events:read')}>{busy ? 'Running' : `Test against last 7 days${scope ? '' : tenant === 'all' ? ', all clients' : ''}`}</Button>
           {write && <Button kind="primary" className="ml-auto" onClick={save}>{rule ? 'Save rule' : 'Create rule'}</Button>}
         </div>
         {check && (check.valid
@@ -86,7 +111,9 @@ export default function Detections() {
   const [q, setQ] = useState('');
   const [view, setView] = useState<'rules' | 'coverage'>('rules');
   const [kind, setKind] = useState('all');
-  const [edit, setEdit] = useState<Rule | null | 'new'>(null);
+  const [params, setParams] = useSearchParams();
+  const start = useMemo(() => draftFromParams(params), [params]);
+  const [edit, setEdit] = useState<Rule | null | 'new'>(start ? 'new' : null);
   const rules = useMemo(() => (data?.rules ?? []).filter((r) =>
     (kind === 'all' || (kind === 'custom' ? !r.built_in : kind === 'off' ? !r.enabled : r.type === kind)) &&
     (r.name + ' ' + r.id + ' ' + (r.tactics ?? []).join(' ') + ' ' + (r.techniques ?? []).join(' ')).toLowerCase().includes(q.toLowerCase())), [data, q, kind]);
@@ -162,7 +189,8 @@ export default function Detections() {
           </Panel>
         )}
       </Loading>
-      {edit && <RuleEditor rule={edit === 'new' ? null : edit} onClose={() => setEdit(null)} onSaved={reload} />}
+      {edit && <RuleEditor rule={edit === 'new' ? null : edit} start={edit === 'new' ? start : null}
+        onClose={() => { setEdit(null); if (start) setParams({}, { replace: true }); }} onSaved={reload} />}
     </div>
   );
 }

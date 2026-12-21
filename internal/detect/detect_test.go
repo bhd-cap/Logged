@@ -341,3 +341,38 @@ func BenchmarkEngineProcess(b *testing.B) {
 		e.Process(&ev)
 	}
 }
+
+func TestIntelAndCVETags(t *testing.T) {
+	s := NewIntelSet([]meta.Indicator{
+		{Type: "cidr", Value: "203.0.113.64/28", Source: "Feed A", Severity: schema.SevMedium, Threat: "Scanner"},
+		{Type: "ip", Value: "203.0.113.66", Source: "Feed B", Severity: schema.SevCritical, Threat: "Cobalt Strike"},
+		{Type: "domain", Value: "evil.example", Source: "Feed C", Severity: schema.SevHigh, TenantID: "other"},
+	})
+	ev := &schema.Event{TenantID: "acme", SrcIP: "10.0.0.5", DstIP: "203.0.113.66", Domain: "a.evil.example"}
+	s.Tag(ev)
+	if ev.Attrs["intel_threat"] != "Cobalt Strike" || ev.Attrs["intel_source"] != "Feed B" || ev.Attrs["intel_value"] != "203.0.113.66" || ev.Attrs["intel_severity"] != "5" {
+		t.Fatalf("worst match wins: %v", ev.Attrs)
+	}
+	clean := &schema.Event{TenantID: "acme", DstIP: "198.51.100.1", Domain: "evil.example"} // that domain is another client's
+	s.Tag(clean)
+	if clean.Attrs != nil {
+		t.Fatalf("no match, no tags: %v", clean.Attrs)
+	}
+	var nilSet *IntelSet
+	nilSet.Tag(clean)
+
+	ips := &schema.Event{Signature: "Apache Log4j RCE (cve-2021-44228)", Message: "also CVE-2021-45046 and CVE-2021-44228"}
+	TagCVEs(ips)
+	if ips.Attrs["cve"] != "CVE-2021-44228,CVE-2021-45046" {
+		t.Fatalf("cves: %q", ips.Attrs["cve"])
+	}
+	// a rule can match on the tags
+	r, err := Parse([]byte("id: t1\nname: C2 by threat\nseverity: high\ndetection:\n  sel:\n    attrs.intel_threat|contains: cobalt\n    attrs.cve|contains: CVE-2021-44228\n  condition: sel\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev.Attrs["cve"] = "CVE-2021-44228"
+	if !r.Filter.Match(ev) {
+		t.Fatal("rule on intel and CVE tags should match")
+	}
+}

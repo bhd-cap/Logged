@@ -242,7 +242,8 @@ func partition(tenant string, n int) int {
 	return int(h.Sum32() % uint32(n))
 }
 
-// enrich adds retention, direction (with owned networks), geo and DNS features.
+// enrich adds retention, direction (with owned networks), geo, threat-intel
+// and CVE tags, and DNS features.
 func (p *Pipeline) enrich(ev *schema.Event) {
 	ev.RetentionDays = p.retentionFor(ev.TenantID)
 	p.retMu.RLock()
@@ -288,6 +289,11 @@ func (p *Pipeline) enrich(ev *schema.Event) {
 			ev.DstCountry = p.GeoFallback(ev.DstIP)
 		}
 	}
+	// what it matched on threat-intel lists and the CVEs it names, for rules and search
+	if p.Engine != nil {
+		p.Engine.Intel().Tag(ev)
+	}
+	detect.TagCVEs(ev)
 	if ev.Category == schema.CatDNS && ev.Domain != "" && ev.Attrs["dns_entropy"] == "" {
 		base, ml, ent := detect.DNSFeatures(ev.Domain)
 		if base != "" {
