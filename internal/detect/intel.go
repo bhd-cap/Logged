@@ -3,6 +3,8 @@ package detect
 import (
 	"net"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,57 +99,16 @@ func (s *IntelSet) lookup(typ, v, tenant string) *meta.Indicator {
 }
 
 // Match checks event observables against indicators.
+// intelHit is one observable of an event found on an indicator list.
+type intelHit struct {
+	field, value string
+	ind          *meta.Indicator
+}
+
 func (s *IntelSet) Match(ev *schema.Event) []Detection {
-	if s == nil || s.count == 0 {
+	hits := s.hits(ev)
+	if len(hits) == 0 {
 		return nil
-	}
-	type hit struct {
-		field, value string
-		ind          *meta.Indicator
-	}
-	var hits []hit
-	for _, f := range []struct{ name, val string }{{"src_ip", ev.SrcIP}, {"dst_ip", ev.DstIP}} {
-		if f.val == "" || schema.IsPrivateIP(f.val) {
-			continue
-		}
-		if ind := s.lookup("ip", f.val, ev.TenantID); ind != nil {
-			hits = append(hits, hit{f.name, f.val, ind})
-			continue
-		}
-		if len(s.cidrs) > 0 {
-			if ip := net.ParseIP(f.val); ip != nil {
-				for _, c := range s.cidrs {
-					if (c.ind.TenantID == "" || c.ind.TenantID == ev.TenantID) && c.net.Contains(ip) {
-						ind := c.ind
-						hits = append(hits, hit{f.name, f.val, &ind})
-						break
-					}
-				}
-			}
-		}
-	}
-	if d := strings.TrimSuffix(strings.ToLower(ev.Domain), "."); d != "" {
-		// check the domain and each parent (evil.example matches a.b.evil.example)
-		for cur := d; strings.Contains(cur, "."); cur = cur[strings.IndexByte(cur, '.')+1:] {
-			if ind := s.lookup("domain", cur, ev.TenantID); ind != nil {
-				hits = append(hits, hit{"domain", d, ind})
-				break
-			}
-		}
-	}
-	if u := strings.TrimSuffix(strings.ToLower(ev.URL), "/"); u != "" {
-		if ind := s.lookup("url", u, ev.TenantID); ind != nil {
-			hits = append(hits, hit{"url", u, ind})
-		} else if pu, err := url.Parse(u); err == nil && pu.Hostname() != "" && ev.Domain == "" {
-			if ind := s.lookup("domain", pu.Hostname(), ev.TenantID); ind != nil {
-				hits = append(hits, hit{"domain", pu.Hostname(), ind})
-			}
-		}
-	}
-	if h := strings.ToLower(ev.FileHash); h != "" {
-		if ind := s.lookup("hash", h, ev.TenantID); ind != nil {
-			hits = append(hits, hit{"file_hash", h, ind})
-		}
 	}
 	var out []Detection
 	for _, h := range hits {
@@ -181,6 +142,100 @@ func (s *IntelSet) Match(ev *schema.Event) []Detection {
 	return out
 }
 
+func (s *IntelSet) hits(ev *schema.Event) []intelHit {
+	if s == nil || s.count == 0 {
+		return nil
+	}
+	var hits []intelHit
+	for _, f := range []struct{ name, val string }{{"src_ip", ev.SrcIP}, {"dst_ip", ev.DstIP}} {
+		if f.val == "" || schema.IsPrivateIP(f.val) {
+			continue
+		}
+		if ind := s.lookup("ip", f.val, ev.TenantID); ind != nil {
+			hits = append(hits, intelHit{f.name, f.val, ind})
+			continue
+		}
+		if len(s.cidrs) > 0 {
+			if ip := net.ParseIP(f.val); ip != nil {
+				for _, c := range s.cidrs {
+					if (c.ind.TenantID == "" || c.ind.TenantID == ev.TenantID) && c.net.Contains(ip) {
+						ind := c.ind
+						hits = append(hits, intelHit{f.name, f.val, &ind})
+						break
+					}
+				}
+			}
+		}
+	}
+	if d := strings.TrimSuffix(strings.ToLower(ev.Domain), "."); d != "" {
+		// check the domain and each parent (evil.example matches a.b.evil.example)
+		for cur := d; strings.Contains(cur, "."); cur = cur[strings.IndexByte(cur, '.')+1:] {
+			if ind := s.lookup("domain", cur, ev.TenantID); ind != nil {
+				hits = append(hits, intelHit{"domain", d, ind})
+				break
+			}
+		}
+	}
+	if u := strings.TrimSuffix(strings.ToLower(ev.URL), "/"); u != "" {
+		if ind := s.lookup("url", u, ev.TenantID); ind != nil {
+			hits = append(hits, intelHit{"url", u, ind})
+		} else if pu, err := url.Parse(u); err == nil && pu.Hostname() != "" && ev.Domain == "" {
+			if ind := s.lookup("domain", pu.Hostname(), ev.TenantID); ind != nil {
+				hits = append(hits, intelHit{"domain", pu.Hostname(), ind})
+			}
+		}
+	}
+	if h := strings.ToLower(ev.FileHash); h != "" {
+		if ind := s.lookup("hash", h, ev.TenantID); ind != nil {
+			hits = append(hits, intelHit{"file_hash", h, ind})
+		}
+	}
+	return hits
+}
+
+// Tag records on the event what it matched, so rules, search and backtests
+// can use it: attrs.intel_threat, intel_source, intel_type, intel_value and
+// intel_severity (the worst match).
+func (s *IntelSet) Tag(ev *schema.Event) {
+	var best *intelHit
+	for _, h := range s.hits(ev) {
+		if best == nil || h.ind.Severity > best.ind.Severity {
+			best = &h
+		}
+	}
+	if best == nil {
+		return
+	}
+	ev.SetAttr("intel_threat", firstNonEmpty(best.ind.Threat, best.ind.Description, "known bad"))
+	ev.SetAttr("intel_source", best.ind.Source)
+	ev.SetAttr("intel_type", best.ind.Type)
+	ev.SetAttr("intel_value", best.value)
+	ev.SetAttr("intel_severity", strconv.Itoa(int(best.ind.Severity)))
+}
+
+// cveRe finds CVE ids in signatures and messages.
+var cveRe = regexp.MustCompile(`(?i)\bCVE-\d{4}-\d{4,7}\b`)
+
+// TagCVEs records the CVE ids an event names (an IPS signature, an EDR
+// detection) as attrs.cve, comma-separated, so rules can match on them.
+func TagCVEs(ev *schema.Event) {
+	if ev.Attrs["cve"] != "" {
+		return
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, t := range []string{ev.Signature, ev.RuleName, ev.Message} {
+		for _, m := range cveRe.FindAllString(t, 8) {
+			m = strings.ToUpper(m)
+			if !seen[m] {
+				seen[m] = true
+				ids = append(ids, m)
+			}
+		}
+	}
+	ev.SetAttr("cve", strings.Join(ids, ","))
+}
+
 // intelLabel names the threat and where the indicator came from.
 func intelLabel(i *meta.Indicator) string {
 	src := firstNonEmpty(i.Source, "intel")
@@ -188,4 +243,24 @@ func intelLabel(i *meta.Indicator) string {
 		return i.Threat + ", " + src
 	}
 	return src
+}
+
+// LookupIP returns the indicator that matches an address for a client
+// (exact address or a listed range), or nil.
+func (s *IntelSet) LookupIP(ip, tenant string) *meta.Indicator {
+	if s == nil {
+		return nil
+	}
+	if ind := s.lookup("ip", strings.ToLower(ip), tenant); ind != nil {
+		return ind
+	}
+	if p := net.ParseIP(ip); p != nil {
+		for _, c := range s.cidrs {
+			if (c.ind.TenantID == "" || c.ind.TenantID == tenant) && c.net.Contains(p) {
+				ind := c.ind
+				return &ind
+			}
+		}
+	}
+	return nil
 }

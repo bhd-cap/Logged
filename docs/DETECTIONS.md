@@ -31,6 +31,16 @@ dedup: 4h                             # same rule and same entities within 4h up
 
 Field names are Logged's schema fields: `src_ip`, `dst_ip`, `dst_port`, `user`, `host`, `action`, `outcome`, `process`, `command_line`, `domain`, `url`, `file_hash`, `signature`, `bytes_out`, and so on. Anything vendor-specific is under `attrs.<name>`. The full list is in `/api/v1/openapi.yaml` and in Search's field sidebar.
 
+Logged adds these to every event at ingest, so rules (and searches and backtests) can use them:
+
+| Field | Set when |
+|---|---|
+| `attrs.intel_threat` | An address, domain, URL or hash in the event is on a threat-intel list: the threat it belongs to (`Cobalt Strike`, `Emotet`, a phishing kit), or the indicator's description |
+| `attrs.intel_source`, `attrs.intel_type`, `attrs.intel_value`, `attrs.intel_severity` | Same: the list, what matched (`ip`, `cidr`, `domain`, `url`, `hash`), the matched value and the indicator's severity (1–5). With several matches, the most severe is kept. |
+| `attrs.cve` | The signature, vendor rule name or message names CVEs: their ids, comma-separated (`CVE-2021-44228,CVE-2021-45046`) |
+
+Tags reflect the indicator lists at the time the event arrived; events stored before an indicator was added don't get it.
+
 ```yaml
 detection:
   selection:
@@ -93,10 +103,26 @@ Conditions support `and`, `or`, `not`, parentheses, `1 of selection_*` and `all 
 - Any rule can be turned off for individual clients (**Detections → rule → Clients**), or for everyone. Built-in rules can be disabled but not deleted. Editing a built-in rule turns it into your own copy, which later upgrades leave alone.
 - To tune noise, add a `filter_*` selection and `and not filter_*` to the condition. Then **backtest** before saving: **Detections → rule → Backtest** runs the rule's filter over stored events for a client and range, and shows what would have fired.
 
-### Writing a rule
+### The rule builder
+
+**Detections → New rule** opens the builder, which writes the YAML for you:
+
+1. Start from a common case or from scratch: *allowed connection to a known threat*, *exploit attempt for a CVE*, *brute force from one source*, *password spray*, *sign-in from a country*, *traffic with an address or network*, *large upload*, *suspicious command line*.
+2. Pick the kind of events to check (sign-ins, network, IPS, endpoint…) and the clients it applies to.
+3. Add conditions: a field (source IP, destination IP, port, user, host, threat-intel threat, CVE, signature, country, command line… or any `attrs.` field), a comparison (is, contains, starts or ends with, regex, is in network, greater or less than, has any value, is empty) and one or more values. Combine them with **all** or **any**, and exclude a condition with **Where not**.
+4. Add exceptions for known-good sources, scanners or service accounts.
+5. Choose **alert on every matching event**, or **alert when matches add up**: N events (or N different users, ports, addresses…) within a window, counted separately per source IP, user, host or any field.
+6. Set the severity, ATT&CK tactics and techniques, what the alert is about (it links alerts into incidents), the title, and how long repeats update the same alert.
+7. **Validate**, then **Test against last 7 days**, then **Create rule**.
+
+**Generated YAML** shows the rule as it will be saved. Switch to **YAML** to fine-tune it by hand (those edits aren't copied back to the builder). Built-in and existing rules open in the YAML editor.
+
+**Alert on this address**, on an incident's address details, opens the builder with that address filled in.
+
+### Writing a rule by hand
 
 1. Find the events in **Search**: `source_type:windows signature:4625 | stats count() by user, src_ip`.
-2. In **Detections → New rule**, start from a template, paste the selection, and click **Validate**. Validation compiles the rule and reports the exact field or syntax error.
+2. In **Detections → New rule → YAML**, start from the template, paste the selection, and click **Validate**. Validation compiles the rule and reports the exact field or syntax error.
 3. Backtest it against one client over 7 or 30 days.
 4. Save it. It is live on the next event; there is no restart.
 

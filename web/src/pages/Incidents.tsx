@@ -8,6 +8,7 @@ import { PageHead, useTenant } from '../components/Shell';
 import { Panel, Sev, SevStripe, Status, Loading, ErrorNote, Button, Segmented, Select, Textarea, Empty, toast, Table, cx, Mono } from '../components/ui';
 import { EventRow } from './Search';
 import { IncidentAssistant, useAssistant } from '../components/assistant';
+import { ConnectionDetails } from '../components/ipinfo';
 
 const STATUSES = ['open', 'investigating', 'contained', 'resolved', 'false_positive'];
 
@@ -180,6 +181,7 @@ export function IncidentDetail() {
               </ol>
             </div>
           </Panel>
+          {can('events:read') && !!inc.entities?.ip?.length && <ConnectionDetails tenant={inc.tenant_id} ips={inc.entities.ip} exclude={inc.id} />}
           <div className="flex items-center gap-2">
             <Segmented label="Incident view" value={tab} onChange={setTab}
               options={[{ value: 'story', label: `Story (${alerts.length})` }, { value: 'evidence', label: `Evidence (${data?.events?.length ?? 0})` }, { value: 'activity', label: 'Activity' }]} />

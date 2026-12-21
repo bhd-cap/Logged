@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { geoNaturalEarth1, geoPath } from 'd3-geo';
 import { feature } from 'topojson-client';
 import world from 'world-atlas/countries-110m.json';
@@ -30,7 +30,11 @@ type Feat = { id?: string; properties: { name: string }; type: string; geometry:
 const W = 900;
 const H = 440;
 
-export default function WorldMap({ rows, label = 'connections', height = 300 }: { rows: { code: string; value: number }[]; label?: string; height?: number }) {
+/** Choropleth of a count by country. With onPick, countries that have data
+ *  open on click (or Enter), and so do table rows. */
+export default function WorldMap({ rows, label = 'connections', height = 300, onPick }: {
+  rows: { code: string; value: number }[]; label?: string; height?: number; onPick?: (code: string, name: string) => void;
+}) {
   const feats = useMemo(() => {
     const fc = feature(world as any, (world as any).objects.countries) as any;
     return fc.features as Feat[];
@@ -66,7 +70,8 @@ export default function WorldMap({ rows, label = 'connections', height = 300 }: 
       </div>
       {view === 'table' ? (
         <div style={{ maxHeight: height }} className="overflow-y-auto scroll-thin">
-          <Table dense cols={[{ key: 'name', label: 'Country' }, { key: 'code', label: 'Code' }, { key: 'value', label: label, align: 'right', render: (r) => compact(r.value) }]} rows={tableRows} />
+          <Table dense onRow={onPick ? (r) => onPick(r.code, r.name) : undefined}
+            cols={[{ key: 'name', label: 'Country' }, { key: 'code', label: 'Code' }, { key: 'value', label: label, align: 'right', render: (r) => compact(r.value) }]} rows={tableRows} />
         </div>
       ) : (
         <>
@@ -75,8 +80,12 @@ export default function WorldMap({ rows, label = 'connections', height = 300 }: 
             <path d={path({ type: 'Sphere' } as any) ?? ''} fill="#0d141f" stroke="#24304a" strokeWidth={1} />
             {feats.map((f, i) => {
               const r = byNum.get(f.id ?? '');
+              const pick = r && onPick ? () => onPick(r.code.toUpperCase(), f.properties.name) : undefined;
               return (
                 <path key={i} d={path(f as any) ?? ''} fill={r ? color(r.value) : '#1a2435'} stroke="#111925" strokeWidth={0.6}
+                  className={pick ? 'cursor-pointer hover:stroke-sky focus:outline-none focus-visible:stroke-sky' : undefined}
+                  {...(pick ? { role: 'button', tabIndex: 0, 'aria-label': `${f.properties.name}: ${compact(r!.value)} ${label}. Show details`,
+                    onClick: pick, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } } : {})}
                   onMouseMove={(e) => {
                     const box = (e.currentTarget.ownerSVGElement as SVGSVGElement).getBoundingClientRect();
                     setHover({ name: f.properties.name, value: r?.value ?? 0, x: e.clientX - box.left, y: e.clientY - box.top });
@@ -91,6 +100,7 @@ export default function WorldMap({ rows, label = 'connections', height = 300 }: 
               style={{ left: Math.min(hover.x + 12, 640), top: hover.y + 12 }}>
               <span className="font-semibold tnum">{compact(hover.value)}</span> <span className="text-ink-2">{label}</span>
               <div className="text-ink-2">{hover.name}</div>
+              {onPick && hover.value > 0 && <div className="text-ink-3">Click for details</div>}
             </div>
           )}
           <div className="flex items-center gap-2 mt-1 text-[12px] text-ink-2" aria-hidden>

@@ -50,6 +50,9 @@ type Tenant struct {
 	Notes          string            `json:"notes,omitempty"`
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
+	// DNSServers are the client's internal DNS servers; the client's
+	// collectors use them to name internal addresses (reverse lookups).
+	DNSServers []string `json:"dns_servers,omitempty"`
 }
 
 // User is a dashboard user (provider staff or client user).

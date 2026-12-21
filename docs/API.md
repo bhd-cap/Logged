@@ -70,7 +70,7 @@ The same language is used in the dashboard search bar, saved searches and schedu
 |---|---|
 | Session | `GET /me`, `GET /system` |
 | Clients | `GET/POST /tenants`, `GET/PATCH/DELETE /tenants/{c}`, `PUT /tenants/{c}/retention` |
-| Events | `POST /tenants/{c}/search`, `GET /tenants/{c}/events/{id}`, `GET /tenants/{c}/fields`, `GET /tenants/{c}/fields/{field}` (top values), `GET /tenants/{c}/entities/{kind}/{value}`, `GET/POST /tenants/{c}/saved-searches`, `DELETE …/saved-searches/{id}` |
+| Events | `POST /tenants/{c}/search`, `GET /tenants/{c}/events/{id}`, `GET /tenants/{c}/fields`, `GET /tenants/{c}/fields/{field}` (top values), `GET /tenants/{c}/entities/{kind}/{value}`, `POST /tenants/{c}/ip-details`, `GET /tenants/{c}/ip/{ip}` (owner, DNS names, intel, activity: [INVESTIGATION.md](INVESTIGATION.md#api)), `GET/POST /tenants/{c}/saved-searches`, `DELETE …/saved-searches/{id}` |
 | Dashboards | `GET /overview` (all clients), `GET /tenants/{c}/dashboard`, `…/ndr`, `…/identity`, `…/sources`, `…/mitre` |
 | Alerts and incidents | `GET /tenants/{c}/alerts`, `GET/PATCH /tenants/{c}/alerts/{id}`, `GET /tenants/{c}/incidents`, `GET/PATCH /tenants/{c}/incidents/{id}`, `POST …/incidents/{id}/comments` |
 | Detections | `GET/POST /rules`, `POST /rules/validate`, `GET/PUT/PATCH/DELETE /rules/{id}`, `POST /tenants/{c}/rules/{id}/backtest` |

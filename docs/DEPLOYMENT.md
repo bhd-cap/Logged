@@ -34,7 +34,9 @@ docker compose logs -f server
 
 1. Point DNS for `LOGGED_DOMAIN` at the VM and open TCP 80 and 443 (UDP 443 is optional, for HTTP/3). Caddy obtains the certificate on first start.
 2. Sign in with the break-glass admin from `.env`. Then set up Entra ID ([ENTRA_SETUP.md](ENTRA_SETUP.md)) and set `LOGGED_LOCAL_LOGIN=false`.
-3. Create clients in **Settings → Clients**. Enter each client's retention, Entra directory ID (for client sign-in) and public IP ranges (for correct inbound/outbound direction).
+3. Create clients in **Settings → Clients**. Enter each client's retention, Entra directory ID (for client sign-in), public IP ranges (for correct inbound/outbound direction) and internal DNS servers (to name internal addresses in incidents).
+
+The server needs outbound HTTPS to `data.iana.org` and the regional registries' RDAP servers (ARIN, RIPE, APNIC, LACNIC, AFRINIC) to look up who owns the addresses in incidents, plus DNS for public reverse lookups.
 4. Add a collector for each site (**Data sources → Collectors → Add collector**) and the vendor connectors (**Data sources → Cloud connectors**).
 
 `LOGGED_SECRET` signs sessions **and** derives the key that encrypts connector credentials. Back it up with the database. If it changes, every saved connector secret has to be re-entered.
@@ -144,7 +146,7 @@ The installer downloads `logged-collector-linux-<arch>` from `https://<your serv
 | TCP 8088 | HTTP JSON (Winlogbeat, NXLog, Fluent Bit) |
 | TCP 9601 | Health: `/healthz`, `/status`, `/metrics` (Zabbix template) |
 
-Outbound, the collector only needs HTTPS (443) to the cloud server. An HTTP proxy is supported with `cloud.proxy`.
+Outbound, the collector only needs HTTPS (443) to the cloud server. An HTTP proxy is supported with `cloud.proxy`. If the client's internal DNS servers are set (for naming internal addresses in incidents), it also needs DNS (53/UDP and TCP) to them; see [INVESTIGATION.md](INVESTIGATION.md#client-dns-servers-internal-names).
 
 ### NDR sensor (optional)
 

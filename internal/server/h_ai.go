@@ -290,7 +290,8 @@ func clip(s string, n int) string {
 
 // incidentBrief is the evidence sent to the model: incident facts, alerts and
 // (optionally) normalized fields of evidence events, never raw log lines.
-func incidentBrief(in *meta.Incident, alerts []meta.Alert, events []schema.Event, tenantName string) string {
+// ipHint, if set, describes an address's registered owner (from cache).
+func incidentBrief(in *meta.Incident, alerts []meta.Alert, events []schema.Event, tenantName string, ipHint func(string) string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<incident_data>\nClient: %s\nIncident #%d: %s\nSeverity: %s (score %d), status %s\nFirst seen %s, last seen %s\n",
 		tenantName, in.Number, clip(in.Title, 300), schema.SeverityName(in.Severity), in.Score, in.Status,
@@ -315,6 +316,16 @@ func incidentBrief(in *meta.Incident, alerts []meta.Alert, events []schema.Event
 			vs = append(vs[:15:15], fmt.Sprintf("and %d more", len(in.Entities[k])-15))
 		}
 		fmt.Fprintf(&b, "Entities (%s): %s\n", k, clip(strings.Join(vs, ", "), 600))
+	}
+	if ipHint != nil {
+		for i, ip := range in.Entities["ip"] {
+			if i == 15 {
+				break
+			}
+			if h := ipHint(ip); h != "" {
+				fmt.Fprintf(&b, "IP owner: %s is registered to %s\n", ip, clip(h, 200))
+			}
+		}
 	}
 	for _, h := range in.HostRisk {
 		fmt.Fprintf(&b, "Host risk: %s %s: %d critical and %d high findings; known-exploited CVEs %s; CVEs this attack targets %s; internet exposure %s\n",
@@ -404,7 +415,7 @@ func (s *Server) incidentAISummary(w http.ResponseWriter, r *http.Request, rc *r
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 110*time.Second)
 	defer cancel()
-	res, err := p.Complete(ctx, ai.Request{System: summarySystem, Prompt: incidentBrief(in, alerts, events, tname) + "\nSummarize this incident."})
+	res, err := p.Complete(ctx, ai.Request{System: summarySystem, Prompt: incidentBrief(in, alerts, events, tname, s.ipOwnerHint) + "\nSummarize this incident."})
 	if err != nil {
 		slog.Warn("ai summary failed", "provider", p.Name(), "err", err)
 		return aiError(err)

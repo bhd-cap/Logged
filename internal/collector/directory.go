@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bhd-cap/logged/internal/directory"
+	"github.com/bhd-cap/logged/internal/enrich"
 )
 
 // dirRunner does the collector's Active Directory work for the cloud:
@@ -30,11 +31,12 @@ type dirRunner struct {
 	changed chan struct{}
 	// for tests
 	authenticate func(context.Context, directory.AuthRequest) directory.AuthResult
+	lookupNames  func(context.Context, enrich.DNSRequest) enrich.DNSResult
 	sync         func(context.Context, directory.SyncJob) (*directory.SyncResult, error)
 }
 
 func newDirRunner(c *Collector) *dirRunner {
-	return &dirRunner{c: c, lastRun: map[string]time.Time{}, changed: make(chan struct{}, 1), authenticate: directory.Check, sync: directory.Sync}
+	return &dirRunner{c: c, lastRun: map[string]time.Time{}, changed: make(chan struct{}, 1), authenticate: directory.Check, sync: directory.Sync, lookupNames: enrich.ResolveAll}
 }
 
 // apply takes the heartbeat's answer.
@@ -92,6 +94,7 @@ func (d *dirRunner) relayLoop(ctx context.Context) {
 		}
 		var body struct {
 			Request *directory.AuthRequest `json:"request"`
+			DNS     *enrich.DNSRequest     `json:"dns"`
 		}
 		if resp.StatusCode == 200 {
 			_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body)
@@ -105,6 +108,9 @@ func (d *dirRunner) relayLoop(ctx context.Context) {
 		}
 		if body.Request != nil {
 			go d.answer(ctx, *body.Request)
+		}
+		if body.DNS != nil {
+			go d.resolve(ctx, *body.DNS)
 		}
 	}
 }
@@ -126,6 +132,20 @@ func (d *dirRunner) answer(ctx context.Context, req directory.AuthRequest) {
 		resp.Body.Close()
 	} else {
 		slog.Warn("sign-in relay: couldn't post the result", "err", err)
+	}
+}
+
+// resolve names internal addresses with the client's DNS servers.
+func (d *dirRunner) resolve(ctx context.Context, req enrich.DNSRequest) {
+	rctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	res := d.lookupNames(rctx, req)
+	b, _ := json.Marshal(res)
+	hreq, _ := http.NewRequestWithContext(ctx, "POST", d.url("/api/v1/collectors/dns-result"), bytes.NewReader(b))
+	hreq.Header.Set("Authorization", "Bearer "+d.c.cfg.Cloud.Token)
+	hreq.Header.Set("Content-Type", "application/json")
+	if resp, err := d.c.http.Do(hreq); err == nil {
+		resp.Body.Close()
 	}
 }
 

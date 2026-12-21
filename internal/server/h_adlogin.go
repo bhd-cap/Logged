@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -58,7 +59,13 @@ func (s *Server) loginAD(w http.ResponseWriter, r *http.Request, c *ssoConnectio
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	res, err := s.relay.dispatch(ctx, c.CollectorIDs, directory.AuthRequest{Config: *c.LDAP, Username: body.Email, Password: body.Password})
+	raw, err := s.relay.dispatch(ctx, c.CollectorIDs, func(id string) map[string]any {
+		return map[string]any{"request": directory.AuthRequest{ID: id, Config: *c.LDAP, Username: body.Email, Password: body.Password}}
+	})
+	var res directory.AuthResult
+	if err == nil {
+		err = json.Unmarshal(raw, &res)
+	}
 	if err != nil {
 		fail(503, "Your organization's directory can't be reached right now. Try again in a minute, or contact BlackHawk Data.", err.Error(), nil)
 		return

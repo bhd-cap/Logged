@@ -208,5 +208,5 @@ Separately from sign-in, the **Google Workspace** connector (Reports API: sign-i
 | `POST /auth/local` | public, rate-limited | `{email, password, code?}`: Logged passwords, and Active Directory passwords for AD domains; answers `mfa_required` or `mfa_enroll` (with the authenticator secret) when a code is needed |
 | `GET/PUT /api/v1/settings/entra` | BlackHawk admins | BlackHawk's Entra app |
 | `GET /api/v1/tenants/{c}/identities?privileged=1&q=` | event search | Directory accounts with counts |
-| `GET /api/v1/collectors/auth-wait`, `POST …/auth-result`, `POST …/directory` | collector token | The collector's side of AD sign-in and directory sync |
+| `GET /api/v1/collectors/auth-wait`, `POST …/auth-result`, `POST …/dns-result`, `POST …/directory` | collector token | The collector's side of AD sign-in, client DNS lookups ([INVESTIGATION.md](INVESTIGATION.md#client-dns-servers-internal-names)) and directory sync |
 | `GET /auth/sso/login?conn=<id>\|google&hint=&return=`, `GET /auth/sso/callback` | public | The sign-in redirect and its return |

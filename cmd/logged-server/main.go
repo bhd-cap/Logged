@@ -241,6 +241,8 @@ func run(demoMode bool, listen string) error {
 	}
 	if demoMode {
 		srv.FeedFetch = demo.FeedItems // no downloads in the demo
+		// no registry or DNS lookups in the demo either
+		srv.OwnerHook, srv.PublicNames, srv.InternalNames = demo.OwnerOf, demo.PublicNames, demo.InternalNames
 		srv.DemoAI = true
 		srv.AIHook = func(c ai.Config) (ai.Provider, error) { // the demo assistant until a real model is set up
 			if c.Provider == "demo" {

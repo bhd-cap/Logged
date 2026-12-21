@@ -17,12 +17,12 @@ const roleName = (r: string) => ROLES.find(([k]) => k === r)?.[1] ?? r;
 function ClientEditor({ t, onClose, onDone }: { t: any | null; onClose: () => void; onDone: () => void }) {
   const [v, setV] = useState({
     name: t?.name ?? '', tier: t?.tier ?? '', retention_days: t?.retention_days ?? 395, entra: (t?.entra_tenant_ids ?? []).join('\n'),
-    domains: (t?.email_domains ?? []).join(', '), networks: (t?.networks ?? []).join('\n'), allow_jit: t?.allow_jit ?? false, default_role: t?.default_role ?? 'tenant_viewer', contact: t?.contact ?? '',
+    domains: (t?.email_domains ?? []).join(', '), networks: (t?.networks ?? []).join('\n'), dns: (t?.dns_servers ?? []).join('\n'), allow_jit: t?.allow_jit ?? false, default_role: t?.default_role ?? 'tenant_viewer', contact: t?.contact ?? '',
     onevision: t?.external_refs?.onevision ?? '',
   });
   const save = async () => {
     const body: any = { name: v.name, tier: v.tier, retention_days: Number(v.retention_days), entra_tenant_ids: v.entra.split(/\s+/).filter(Boolean),
-      email_domains: v.domains.split(/[,\s]+/).filter(Boolean), networks: v.networks.split(/\s+/).filter(Boolean), allow_jit: v.allow_jit, default_role: v.default_role, contact: v.contact,
+      email_domains: v.domains.split(/[,\s]+/).filter(Boolean), networks: v.networks.split(/\s+/).filter(Boolean), dns_servers: v.dns.split(/[,\s]+/).filter(Boolean), allow_jit: v.allow_jit, default_role: v.default_role, contact: v.contact,
       external_refs: { ...(t?.external_refs ?? {}), ...(v.onevision ? { onevision: v.onevision } : {}) } };
     try {
       if (t) await api(`/api/v1/tenants/${t.id}`, { method: 'PATCH', body });
@@ -40,6 +40,7 @@ function ClientEditor({ t, onClose, onDone }: { t: any | null; onClose: () => vo
       <Field label="Client Entra directory IDs" hint="One per line. Users from these Microsoft Entra tenants can sign in to this client's view."><Textarea rows={2} className="font-mono" value={v.entra} onChange={(e) => setV({ ...v, entra: e.target.value })} /></Field>
       <Field label="Allowed email domains" hint="Optional. Restricts sign-in to these domains."><Input value={v.domains} placeholder="client.com, client.org" onChange={(e) => setV({ ...v, domains: e.target.value })} /></Field>
       <Field label="Owned networks" hint="The client's public IP addresses and ranges, one per line. Traffic to them counts as inbound, and they're excluded from cross-alert correlation."><Textarea rows={2} className="font-mono" value={v.networks} placeholder="203.0.113.0/29" onChange={(e) => setV({ ...v, networks: e.target.value })} /></Field>
+      <Field label="Internal DNS servers" hint="Up to 5, one per line (address or address:port). The client's collector asks them for the names of internal addresses in incidents, so analysts see ws-17.corp.local instead of 10.1.2.3. Needs a collector online at the client."><Textarea rows={2} className="font-mono" value={v.dns} placeholder={'10.0.0.10\n10.0.0.11'} onChange={(e) => setV({ ...v, dns: e.target.value })} /></Field>
       <label className="flex items-center gap-2 text-[13.5px]"><input type="checkbox" checked={v.allow_jit} onChange={(e) => setV({ ...v, allow_jit: e.target.checked })} /> Create accounts automatically when a user from the directory first signs in</label>
       <Field label="Role for new users"><Select value={v.default_role} onChange={(x) => setV({ ...v, default_role: x })} options={ROLES.slice(3).map(([k, l]) => ({ value: k, label: l }))} /></Field>
       <Field label="OneVision tenant ID" hint="Links this client to its BlackHawk OneVision tenant."><Input className="font-mono" value={v.onevision} onChange={(e) => setV({ ...v, onevision: e.target.value })} /></Field>

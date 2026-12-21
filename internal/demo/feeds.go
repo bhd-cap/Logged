@@ -22,7 +22,11 @@ func FeedItems(_ context.Context, f intelfeed.Feed, _ string) ([]intelfeed.Item,
 	now := time.Now().UTC()
 	ip := func() string {
 		nets := []string{"192.0.2", "198.51.100", "203.0.113"}
-		return fmt.Sprintf("%s.%d", nets[r.IntN(3)], 2+r.IntN(250))
+		n := nets[r.IntN(3)]
+		if n == "192.0.2" { // the low half is the clients' own offices and their users
+			return fmt.Sprintf("%s.%d", n, 128+r.IntN(126))
+		}
+		return fmt.Sprintf("%s.%d", n, 2+r.IntN(250))
 	}
 	words := []string{"cdn", "update", "sync", "edge", "auth", "secure", "portal", "files", "static", "api", "login", "docs", "share", "mail", "invoice"}
 	domain := func() string {
