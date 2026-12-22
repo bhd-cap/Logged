@@ -299,7 +299,7 @@ func (s *Server) collectorHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.Version, c.Hostname, c.Stats, c.LastSeen = truncate(b.Version, 64), truncate(b.Hostname, 255), b.Stats, time.Now().UTC()
-	c.IP = firstNonEmpty(b.IP, clientIP(r, s.Cfg.TrustProxy))
+	c.IP = firstNonEmpty(b.IP, s.clientIP(r))
 	if len(c.Stats.Sources) > 200 {
 		c.Stats.Sources = c.Stats.Sources[:200]
 	}
@@ -391,7 +391,7 @@ func (s *Server) ingestEvents(w http.ResponseWriter, r *http.Request, rc *reqCtx
 	default:
 		raws := make([]schema.RawEvent, 0, len(items))
 		for _, it := range items {
-			re := schema.RawEvent{ReceivedAt: now, Input: "api", SourceType: st, SourceIP: clientIP(r, s.Cfg.TrustProxy)}
+			re := schema.RawEvent{ReceivedAt: now, Input: "api", SourceType: st, SourceIP: s.clientIP(r)}
 			if format == "raw" {
 				re.Raw = string(it)
 			} else {

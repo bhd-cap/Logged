@@ -191,6 +191,7 @@ func run(demoMode bool, listen string) error {
 	cfg := server.Config{PublicURL: publicURL, SecureCookies: secure, LocalLogin: envBool("LOGGED_LOCAL_LOGIN", entra == nil), Demo: demoMode,
 		MinRetentionDays: envInt("LOGGED_MIN_RETENTION_DAYS", 365), DefaultRetentionDays: envInt("LOGGED_DEFAULT_RETENTION_DAYS", 395),
 		MaxRetentionDays: envInt("LOGGED_MAX_RETENTION_DAYS", 3650), RulesDir: env("LOGGED_RULES_DIR", ""), TrustProxy: envBool("LOGGED_TRUST_PROXY", false),
+		ClientIPHeader: env("LOGGED_CLIENT_IP_HEADER", ""),
 		MetricsToken:   env("LOGGED_METRICS_TOKEN", ""),
 		DownloadsDir:   env("LOGGED_DOWNLOADS_DIR", "/usr/share/logged/downloads"),
 		FrameAncestors: strings.FieldsFunc(env("LOGGED_FRAME_ANCESTORS", ""), func(r rune) bool { return r == ',' || r == ' ' })}

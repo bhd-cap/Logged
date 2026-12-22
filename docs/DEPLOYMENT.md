@@ -9,7 +9,7 @@
 | `server` | `logged-server`: API, dashboard, ingest, detection, connectors |
 | `clickhouse` | Event store with per-client retention |
 | `postgres` | Metadata store with row-level security |
-| `caddy` | HTTPS via Let's Encrypt, HTTP/3, compression |
+| `caddy` | HTTPS via Let's Encrypt, HTTP/3, compression. Replaced by `cloudflared` when the server sits behind a Cloudflare Tunnel ([below](#datacenter-behind-cloudflare-tunnel)) |
 
 ### Sizing
 
@@ -17,7 +17,7 @@
 |---|---|---|
 | up to 500 events/s | 8 vCPU, 32 GB | 1–2 TB SSD |
 | 500–3,000 events/s | 16 vCPU, 64 GB | 4–8 TB, or SSD plus object storage tiering |
-| above 3,000 events/s | Split ClickHouse onto its own nodes (replicated), and run 2+ servers behind a load balancer | |
+| above 3,000 events/s | Move ClickHouse to its own VM or cluster; the server stays a single instance ([HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md)) | |
 
 \*ClickHouse typically compresses firewall and syslog data 8–15×. A 500 events/s average at about 400 bytes per event is roughly 17 GB/day raw, or 1.5–2 GB/day on disk. Check real numbers under Settings → Usage once clients are live.
 
@@ -35,9 +35,9 @@ docker compose logs -f server
 1. Point DNS for `LOGGED_DOMAIN` at the VM and open TCP 80 and 443 (UDP 443 is optional, for HTTP/3). Caddy obtains the certificate on first start.
 2. Sign in with the break-glass admin from `.env`. Then set up Entra ID ([ENTRA_SETUP.md](ENTRA_SETUP.md)) and set `LOGGED_LOCAL_LOGIN=false`.
 3. Create clients in **Settings → Clients**. Enter each client's retention, Entra directory ID (for client sign-in), public IP ranges (for correct inbound/outbound direction) and internal DNS servers (to name internal addresses in incidents).
+4. Add a collector for each site (**Data sources → Collectors → Add collector**) and the vendor connectors (**Data sources → Cloud connectors**).
 
 The server needs outbound HTTPS to `data.iana.org` and the regional registries' RDAP servers (ARIN, RIPE, APNIC, LACNIC, AFRINIC) to look up who owns the addresses in incidents, plus DNS for public reverse lookups.
-4. Add a collector for each site (**Data sources → Collectors → Add collector**) and the vendor connectors (**Data sources → Cloud connectors**).
 
 `LOGGED_SECRET` signs sessions **and** derives the key that encrypts connector credentials. Back it up with the database. If it changes, every saved connector secret has to be re-entered.
 
@@ -59,7 +59,8 @@ The server needs outbound HTTPS to `data.iana.org` and the regional registries' 
 | `LOGGED_AI_PROVIDER` / `_MODEL` / `_BASE_URL` / `_API_KEY` / `_EFFORT` | | AI assistant when it isn't set in Settings → AI ([AI.md](AI.md)) |
 | `LOGGED_INTEL_FEEDS`, `LOGGED_ABUSECH_KEY`, `LOGGED_OTX_KEY` | | Threat-intel feeds to turn on at first start ([THREAT_INTEL.md](THREAT_INTEL.md#headless-setup)) |
 | `LOGGED_BOOTSTRAP_ADMIN_EMAIL` / `_PASSWORD` | | Creates the first provider admin if no users exist |
-| `LOGGED_TRUST_PROXY` | false | Trust `X-Forwarded-For` (set this behind Caddy or a load balancer) |
+| `LOGGED_TRUST_PROXY` | false | Take the client's address from the last `X-Forwarded-For` entry (behind Caddy or a load balancer). Earlier entries come from the client and are ignored |
+| `LOGGED_CLIENT_IP_HEADER` | | Take the client's address from this header instead, e.g. `CF-Connecting-IP` behind Cloudflare. Use only when nothing but the proxy can reach the server |
 | `LOGGED_TLS_CERT` / `LOGGED_TLS_KEY` | | Serve HTTPS directly, without a proxy |
 | `LOGGED_GEOIP_DB` | | Path to MaxMind GeoLite2/GeoIP2 City `.mmdb` (country, city, ASN on every IP) |
 | `LOGGED_RULES_DIR` | | Extra YAML detection rules loaded at start |
@@ -93,7 +94,93 @@ Run `git pull && docker compose up -d --build`. Schema changes are applied autom
 
 ### Running on Kubernetes or managed databases
 
-The server is a single stateless container that needs `LOGGED_*` environment and network access to ClickHouse and Postgres. ClickHouse Cloud and any managed Postgres 14+ work. Use `GET /healthz` for liveness and `GET /readyz` for readiness; readiness checks both stores.
+The server is a single container that needs `LOGGED_*` environment and network access to ClickHouse and Postgres. ClickHouse Cloud and any managed Postgres 14+ work. Use `GET /healthz` for liveness and `GET /readyz` for readiness; readiness checks both stores.
+
+Run **one** replica. Each server polls the vendor connectors, pulls threat-intel feeds, sends notifications, writes the daily archive and keeps detection windows in memory, so a second active copy would duplicate events and alerts. For redundancy, see [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md).
+
+## Datacenter behind Cloudflare Tunnel
+
+The server can run in your own datacenter with no inbound ports at all. Collectors and analysts reach it through a Cloudflare Tunnel; collectors never need a direct connection, because every request they make is outbound HTTPS to the public hostname. For redundancy across Proxmox nodes or sites, see [HIGH_AVAILABILITY.md](HIGH_AVAILABILITY.md).
+
+### 1. Choose the hostname
+
+Collectors, OneVision, XDR integrations and vendor webhooks aren't browsers, so they can't solve Cloudflare challenges:
+
+- Use a zone, or a hostname, where no challenge applies to the API paths below. If **Bot Fight Mode** is on for the zone, use a different zone: it can't be skipped per hostname or path. Super Bot Fight Mode and challenge rules can be skipped with a WAF custom rule (action **Skip**) for the hostname.
+- Don't put a cache rule on the hostname. Nothing Logged serves from `/api/` should be cached.
+
+### 2. Create the tunnel and start the stack
+
+1. In Cloudflare Zero Trust, go to **Networks → Tunnels → Create a tunnel → Cloudflared**. Copy the token.
+2. Add a public hostname to the tunnel: your Logged hostname → **HTTP** → `server:8080`.
+3. On the VM:
+
+   ```bash
+   cd Logged/deploy/cloud
+   cp .env.example .env
+   # LOGGED_DOMAIN=<the hostname>, CLOUDFLARE_TUNNEL_TOKEN=<token>, and the secrets as above
+   docker compose -f docker-compose.yml -f docker-compose.cloudflare.yml up -d --build
+   ```
+
+`docker-compose.cloudflare.yml` replaces Caddy with `cloudflared` and sets `LOGGED_CLIENT_IP_HEADER=CF-Connecting-IP`, so sign-in limits and the audit log see each user's real address. Don't publish the server's port 8080 on the host: the header is only trustworthy because nothing but `cloudflared` can reach the server.
+
+For a more resilient tunnel, run a second `cloudflared` connector with the same token on another host that can reach the server. Cloudflare uses whichever connector is up.
+
+### 3. Put Cloudflare Access in front
+
+Access adds a sign-in wall in front of Logged's own. Machine clients can't pass a browser sign-in, so they need their own rules. Create self-hosted Access applications; the most specific path wins.
+
+| Application (hostname + path) | Policy | Who uses it |
+|---|---|---|
+| `/api/v1/collectors`, `/api/v1/ingest/collector`, `/downloads` | **Service Auth** with a service token for collectors | Collectors and the collector installer, with the token's headers (below). They still also need their own `lgc_…` token |
+| `/api/v1/ingest/webhook`, `/api/v1/ingest/events`, `/api/v1/onevision`, `/metrics` | **Bypass**, or Service Auth if every caller can send headers | Vendor webhooks, API ingest, OneVision, Zabbix. Each still needs a Logged API key or the metrics token |
+| the hostname (everything else) | **Allow**: your staff's identity provider | The dashboard |
+
+Plan for how clients sign in:
+
+- If client users sign in to Logged directly (Entra, Okta, Google or a local account), the main application must admit them too. Either add their identity providers or email domains to the policy, or don't put Access on the main application and rely on Logged's own sign-in with MFA.
+- If clients only see their data through OneVision, staff-only Access on the dashboard is simplest.
+
+### 4. Point collectors at it
+
+Collectors use the public hostname as `cloud.url`. With the Service Auth policy above, give each collector the service token:
+
+- Docker: set `LOGGED_CF_ACCESS_CLIENT_ID` and `LOGGED_CF_ACCESS_CLIENT_SECRET` next to `LOGGED_TOKEN`.
+- LXC or VM installer: pass the same two variables to `install-collector.sh`. It uses them for the download and saves them for the service.
+- Or in `collector.yaml`:
+
+  ```yaml
+  cloud:
+    url: https://logged.example.com
+    token: ${LOGGED_TOKEN}
+    headers:
+      CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}
+      CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}
+  ```
+
+The collector sends these headers on every request to that host, and to no other host. One service token can serve all collectors, or use one per client so you can revoke a single client.
+
+### 5. Limits to know about
+
+| Limit | Effect on Logged |
+|---|---|
+| Request body: 100 MB on Free and Pro plans (more on Business and Enterprise) | No effect. Collector batches are a few MB compressed, and the server's own limit is 64 MB |
+| A response must start within 100 seconds, or Cloudflare returns error 524 | Normal pages and the collectors' long-poll (25 s) are far below it. A search over many months of a large client can exceed it: narrow the range or split the query |
+| TLS ends at Cloudflare's edge | Client logs pass through Cloudflare decrypted. For regulated clients (healthcare, legal), check that your Cloudflare agreements cover this |
+
+### 6. Outbound access from the datacenter
+
+- Cloudflare Tunnel: outbound TCP and UDP 7844 to Cloudflare.
+- HTTPS to vendor APIs (SentinelOne, CrowdStrike, Huntress, NinjaOne, Microsoft Graph and the rest), threat-intel feeds, the RDAP registries, Entra, Okta or Google sign-in, email, and the AI provider if one is set.
+- DNS for public reverse lookups.
+
+### 7. Backups and off-site copies
+
+Keep a copy outside the datacenter that an attacker inside it can't delete:
+
+- Turn on the daily archive (`LOGGED_ARCHIVE_S3_URL`) to a bucket with object lock, so it can't be changed or deleted for the retention period. Any S3-compatible store works.
+- Back up the log database with ClickHouse `BACKUP DATABASE logged TO S3(...)` on a schedule. Back up Postgres nightly with `pg_dump`, or with WAL archiving for point-in-time recovery.
+- If you use Proxmox Backup Server, also back up the VM there, with a sync job to a second location.
 
 ## On-site collector
 
@@ -169,7 +256,7 @@ Nothing on the client's network is opened to the internet. See [USERS_AND_SIGNIN
 
 ### Spool and outages
 
-When the cloud is unreachable, batches are written to `spool.dir` (default `/var/lib/logged`, capped by `spool.max_bytes`, 20 GB by default). They are replayed in order when the connection returns. If the cap is reached, the oldest spool files are discarded first and counted as `dropped`, which the Zabbix template alerts on.
+When the cloud is unreachable, batches are written to `spool.dir` (default `/var/lib/logged`, capped by `spool.max_bytes`: 10 GB if unset; the sample `collector.yaml` and the LXC installer set 20 GB). They are replayed in order when the connection returns. If the cap is reached, the oldest spool files are discarded first and counted as `dropped`, which the Zabbix template alerts on.
 
 ### Remote management
 

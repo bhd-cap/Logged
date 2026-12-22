@@ -7,6 +7,11 @@ cloud:
   batch_size: 2000
   # ca_file: /etc/logged/ca.pem   # private CA for the cloud endpoint
   # proxy: http://proxy.client.local:3128
+  # Cloudflare Access service token, when the server is behind Access
+  # (or set LOGGED_CF_ACCESS_CLIENT_ID / LOGGED_CF_ACCESS_CLIENT_SECRET):
+  # headers:
+  #   CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}
+  #   CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}
 
 spool:
   dir: /var/lib/logged            # store-and-forward buffer when the WAN/cloud is down

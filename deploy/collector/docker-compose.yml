@@ -11,6 +11,9 @@ services:
     environment:
       LOGGED_URL: ${LOGGED_URL:-https://logged.example.com}
       LOGGED_TOKEN: ${LOGGED_TOKEN:?set LOGGED_TOKEN to the collector token}
+      # Only when the server is behind Cloudflare Access (docs/DEPLOYMENT.md)
+      LOGGED_CF_ACCESS_CLIENT_ID: ${LOGGED_CF_ACCESS_CLIENT_ID:-}
+      LOGGED_CF_ACCESS_CLIENT_SECRET: ${LOGGED_CF_ACCESS_CLIENT_SECRET:-}
     volumes:
       - ./collector.yaml:/etc/logged/collector.yaml:ro
       - spool:/var/lib/logged

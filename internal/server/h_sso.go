@@ -225,7 +225,7 @@ func (s *Server) callbackSSO(w http.ResponseWriter, r *http.Request) {
 		loginError(w, r, "Your sign-in couldn't be verified. Please try again.")
 		return
 	}
-	ip := clientIP(r, s.Cfg.TrustProxy)
+	ip := s.clientIP(r)
 	deny := func(msg string, detail string) {
 		_ = s.Meta.Audit(r.Context(), meta.AuditEntry{Action: "login_denied", Resource: "session", UserEmail: id.Email,
 			Detail: "sso " + f.Conn + ": " + detail, IP: ip})
@@ -352,7 +352,7 @@ func (s *Server) resolveSSOUser(ctx context.Context, c *ssoConnection, id *auth.
 // POST /auth/discover {email, return} — which sign-in an address uses. It
 // answers per domain, never per user, so it doesn't reveal who has an account.
 func (s *Server) discoverSignIn(w http.ResponseWriter, r *http.Request) {
-	if !s.discoverLimit.Allow(clientIP(r, s.Cfg.TrustProxy)) {
+	if !s.discoverLimit.Allow(s.clientIP(r)) {
 		writeErr(w, 429, "too many attempts, wait a minute")
 		return
 	}

@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -49,8 +50,11 @@ type Config struct {
 	DefaultRetentionDays int // default for new tenants (default 395 = 13 months)
 	MaxRetentionDays     int
 	RulesDir             string
-	TrustProxy           bool // honour X-Forwarded-For for client IPs
-	MaxBodyBytes         int64
+	TrustProxy           bool // take client IPs from X-Forwarded-For (its last entry)
+	// ClientIPHeader takes client IPs from a header the proxy in front sets,
+	// e.g. CF-Connecting-IP behind Cloudflare. It wins over TrustProxy.
+	ClientIPHeader string
+	MaxBodyBytes   int64
 	// MetricsToken, when set, is required as "Authorization: Bearer <token>" on /metrics
 	// (the output names every client tenant).
 	MetricsToken string
@@ -411,13 +415,33 @@ func intParam(r *http.Request, name string, def, max int) int {
 	return v
 }
 
-func clientIP(r *http.Request, trustProxy bool) string {
-	if trustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(strings.Split(xff, ",")[0])
+// clientIP is the address a request came from (sign-in limits, audit).
+// Behind a reverse proxy every connection comes from the proxy, so:
+//   - Cfg.ClientIPHeader names a header the proxy sets to the client's address,
+//     replacing anything the client sent (CF-Connecting-IP behind Cloudflare);
+//   - Cfg.TrustProxy alone takes the last X-Forwarded-For entry: the address
+//     the proxy in front of the server saw. Earlier entries are whatever the
+//     client sent and can't be trusted.
+//
+// Use either only when the server can't be reached except through the proxy.
+func (s *Server) clientIP(r *http.Request) string {
+	return clientIP(r, s.Cfg.ClientIPHeader, s.Cfg.TrustProxy)
+}
+
+func clientIP(r *http.Request, header string, trustProxy bool) string {
+	if header != "" {
+		if ip := parseIP(r.Header.Get(header)); ip != "" {
+			return ip
 		}
-		if xr := r.Header.Get("X-Real-IP"); xr != "" {
-			return xr
+	}
+	if trustProxy {
+		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+			last := strings.Split(xff[len(xff)-1], ",")
+			if ip := parseIP(last[len(last)-1]); ip != "" {
+				return ip
+			}
+		} else if ip := parseIP(r.Header.Get("X-Real-IP")); ip != "" {
+			return ip
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -427,8 +451,17 @@ func clientIP(r *http.Request, trustProxy bool) string {
 	return host
 }
 
+// parseIP returns the address in canonical form, or "" if s isn't one.
+func parseIP(s string) string {
+	a, err := netip.ParseAddr(strings.TrimSpace(s))
+	if err != nil {
+		return ""
+	}
+	return a.Unmap().String()
+}
+
 func (s *Server) audit(r *http.Request, rc *reqCtx, tenant, action, resource, id, detail string) {
-	e := meta.AuditEntry{TenantID: tenant, Action: action, Resource: resource, ResourceID: id, Detail: detail, IP: clientIP(r, s.Cfg.TrustProxy)}
+	e := meta.AuditEntry{TenantID: tenant, Action: action, Resource: resource, ResourceID: id, Detail: detail, IP: s.clientIP(r)}
 	if rc != nil && rc.P != nil {
 		e.UserID, e.UserEmail = rc.P.ID, firstNonEmpty(rc.P.Email, "apikey:"+rc.P.Name)
 	}

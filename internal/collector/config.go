@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -38,6 +39,10 @@ type CloudConfig struct {
 	BatchSize          int    `yaml:"batch_size"`
 	FlushInterval      string `yaml:"flush_interval"`
 	Proxy              string `yaml:"proxy"`
+	// Headers are added to every request to the cloud, and only to it: for
+	// example the CF-Access-Client-Id and CF-Access-Client-Secret of a
+	// Cloudflare Access service token. Values may use ${ENV_VARS}.
+	Headers map[string]string `yaml:"headers"`
 }
 
 // SpoolConfig is the disk buffer.
@@ -112,6 +117,15 @@ func LoadConfig(path string) (*Config, error) {
 	if v := os.Getenv("LOGGED_HEALTH_LISTEN"); v != "" {
 		cfg.Health.Listen = v
 	}
+	// a Cloudflare Access service token, for Docker setups configured by environment
+	for env, h := range map[string]string{"LOGGED_CF_ACCESS_CLIENT_ID": "CF-Access-Client-Id", "LOGGED_CF_ACCESS_CLIENT_SECRET": "CF-Access-Client-Secret"} {
+		if v := os.Getenv(env); v != "" {
+			if cfg.Cloud.Headers == nil {
+				cfg.Cloud.Headers = map[string]string{}
+			}
+			cfg.Cloud.Headers[h] = v
+		}
+	}
 	if os.Getenv("LOGGED_INSECURE_SKIP_VERIFY") == "true" {
 		cfg.Cloud.InsecureSkipVerify = true
 	}
@@ -162,6 +176,9 @@ func (c *Config) Validate() error {
 		if err := c.Scanner.Validate(); err != nil {
 			return fmt.Errorf("scanner: %w", err)
 		}
+	}
+	if err := validateHeaders(c.Cloud.Headers); err != nil {
+		return fmt.Errorf("cloud.headers: %w", err)
 	}
 	if _, err := time.ParseDuration(c.Cloud.FlushInterval); err != nil {
 		return fmt.Errorf("cloud.flush_interval: %w", err)
@@ -264,4 +281,27 @@ func ParseBytes(s string) (int64, error) {
 		return 0, fmt.Errorf("bad size %q", s)
 	}
 	return int64(n * float64(mult)), nil
+}
+
+// headerToken is an HTTP header name (an RFC 9110 token).
+var headerToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+// reservedHeaders are set by the collector itself.
+var reservedHeaders = map[string]bool{"Authorization": true, "Host": true, "Content-Type": true, "Content-Length": true,
+	"Content-Encoding": true, "Transfer-Encoding": true, "Connection": true, "User-Agent": true}
+
+func validateHeaders(h map[string]string) error {
+	for k, v := range h {
+		ck := http.CanonicalHeaderKey(k)
+		if !headerToken.MatchString(k) {
+			return fmt.Errorf("%q is not a header name", k)
+		}
+		if reservedHeaders[ck] {
+			return fmt.Errorf("%s is set by the collector and can't be overridden", ck)
+		}
+		if v == "" || strings.ContainsAny(v, "\r\n\x00") {
+			return fmt.Errorf("%s: empty or invalid value", ck)
+		}
+	}
+	return nil
 }
