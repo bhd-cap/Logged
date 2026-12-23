@@ -214,6 +214,9 @@ func run(demoMode bool, listen string) error {
 	if err := srv.SyncRules(ctx); err != nil {
 		return fmt.Errorf("rules: %w", err)
 	}
+	if err := srv.ReloadAllowlist(ctx); err != nil {
+		return fmt.Errorf("allowlist: %w", err)
+	}
 	if err := srv.ReloadIntel(ctx); err != nil {
 		return fmt.Errorf("intel: %w", err)
 	}
@@ -322,9 +325,14 @@ func housekeeping(ctx context.Context, srv *server.Server, mem *store.Memory, st
 	for {
 		select {
 		case <-ctx.Done():
+			fctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			srv.FlushAllowHits(fctx) // counts since the last flush
+			cancel()
 			return
 		case <-intel.C:
 			_ = srv.ReloadIntel(ctx)
+			_ = srv.ReloadAllowlist(ctx) // drops entries that expired
+			srv.FlushAllowHits(ctx)
 		case now := <-daily.C:
 			if mem != nil {
 				mem.Purge(now)

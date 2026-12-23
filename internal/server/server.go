@@ -548,6 +548,10 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/tenants/{tenant}/sources", auth.PermSourcesRead, s.sources)
 	s.route("GET /api/v1/tenants/{tenant}/mitre", auth.PermAlertsRead, s.mitre)
 	s.route("GET /api/v1/tenants/{tenant}/entities/{kind}/{value}", auth.PermEventsRead, s.entity)
+	s.route("GET /api/v1/tenants/{tenant}/allowlist", auth.PermRulesRead, s.listAllow)
+	s.route("POST /api/v1/tenants/{tenant}/allowlist", auth.PermRulesWrite, s.createAllow)
+	s.route("PATCH /api/v1/tenants/{tenant}/allowlist/{id}", auth.PermRulesWrite, s.updateAllow)
+	s.route("DELETE /api/v1/tenants/{tenant}/allowlist/{id}", auth.PermRulesWrite, s.deleteAllow)
 	s.route("POST /api/v1/tenants/{tenant}/ip-details", auth.PermEventsRead, s.ipDetails)
 	s.route("GET /api/v1/tenants/{tenant}/ip/{ip}", auth.PermEventsRead, s.ipDetail)
 

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { api, tenantPath } from '../lib/api';
 import { useSession } from '../lib/session';
+import { AllowEditor, type AllowEntry } from './allowlist';
 import { ago, bytes, compact } from '../lib/format';
 import { Panel, Mono, Status, Tag, KV, cx } from './ui';
 
@@ -17,6 +18,7 @@ export interface IPDetail {
   country?: string;
   city?: string;
   intel?: { source: string; threat?: string; description?: string; severity: number; value: string; type: string; ref?: string; confidence?: number };
+  allowlist?: AllowEntry[];
   asset?: { id: string; hostname?: string; os?: string; ports?: string[]; findings?: Record<string, number>; kev?: boolean; last_seen?: string };
   activity?: {
     days: number; events: number; first_seen?: string; last_seen?: string; actions?: Record<string, number>; bytes_out?: number; bytes_in?: number;
@@ -93,6 +95,8 @@ export function IPRow({ d, tenant, exclude, open: startOpen = false }: { d: IPDe
             {d.intel && <span className="text-[12px] rounded border border-sev-critical/60 text-sev-critical px-1.5 py-[0px] truncate max-w-[32ch]">{d.intel.threat || d.intel.description || 'Threat intel match'}</span>}
             {d.network && <Tag title={d.network.note}>{KIND_LABEL[d.network.kind] ?? d.network.kind}{d.network.name && d.network.kind !== 'hosting' ? `: ${d.network.name}` : ''}</Tag>}
             {d.private && <Tag>Internal</Tag>}
+            {!!d.allowlist?.length && <span title={d.allowlist.map((e) => `${e.name}${e.reason ? ': ' + e.reason : ''}`).join('\n')}
+              className="text-[12px] rounded border border-good/60 text-good px-1.5">Allowlisted</span>}
             {d.asset?.kev && <span className="text-[12px] rounded border border-sev-critical/60 text-sev-critical px-1.5">Known-exploited CVE</span>}
           </div>
           <div className="text-[12.5px] text-ink-2 truncate">{ipHeadline(d)}</div>
@@ -115,6 +119,9 @@ export function IPRow({ d, tenant, exclude, open: startOpen = false }: { d: IPDe
 
 function IPBody({ d, tenant, others }: { d: IPDetail; tenant: string; others: IPDetail['incidents'] }) {
   const { can } = useSession();
+  const [allow, setAllow] = useState<AllowEntry | 'new' | null>(null);
+  const [allowed, setAllowed] = useState(false);
+  const mine = d.allowlist?.find((e) => e.tenant_id === tenant) ?? d.allowlist?.[0];
   const a = d.activity;
   const ruleLink = '/detections?' + new URLSearchParams([['new', '1'], ['tenant', tenant === 'all' ? '' : tenant], ['match', 'any'], ['category', 'network'],
     ['name', `Traffic with ${d.names?.[0] ?? d.ip}`], ['c', `src_ip:eq:${d.ip}`], ['c', `dst_ip:eq:${d.ip}`]]).toString();
@@ -138,6 +145,9 @@ function IPBody({ d, tenant, others }: { d: IPDetail; tenant: string; others: IP
           {o?.registered && <KV k="Registered">{new Date(o.registered).toLocaleDateString()}{o.registry ? ` with ${o.registry.toUpperCase()}` : ''}</KV>}
           {d.intel && <KV k="Threat intel">{d.intel.source}: {d.intel.threat || d.intel.description || 'listed'} <span className="text-ink-3">({d.intel.type} {d.intel.value})</span>
             {/^https?:\/\//i.test(d.intel.ref ?? '') && <> <a className="text-sky hover:underline" href={d.intel.ref} target="_blank" rel="noreferrer">Reference</a></>}</KV>}
+          {!!d.allowlist?.length && <KV k="Allowlist">{d.allowlist.map((e) => (
+            <div key={e.id}>{e.name}{e.reason && <span className="text-ink-2">: {e.reason}</span>}
+              <span className="text-ink-3"> ({e.tenant_id ? 'this client' : 'every client'}{e.rules?.length ? `, ${e.rules.length} detection${e.rules.length > 1 ? 's' : ''}` : ''}{e.expires_at ? `, until ${new Date(e.expires_at).toLocaleDateString()}` : ''})</span></div>))}</KV>}
           {d.asset && <>
             <KV k="Scanner">{d.asset.hostname || 'Unnamed host'}{d.asset.os && <span className="text-ink-2">, {d.asset.os}</span>}</KV>
             {!!d.asset.ports?.length && <KV k="Open ports"><span className="font-mono text-[12.5px]">{d.asset.ports.slice(0, 12).join(', ')}{d.asset.ports.length > 12 && ` +${d.asset.ports.length - 12}`}</span></KV>}
@@ -162,11 +172,17 @@ function IPBody({ d, tenant, others }: { d: IPDetail; tenant: string; others: IP
         </div>
       </dl>
       {!!d.errors?.length && <p className="text-[12.5px] text-ink-3">Couldn't complete every lookup: {d.errors.join('; ')}</p>}
+      {allow && <AllowEditor entry={allow === 'new' ? null : allow} onClose={() => setAllow(null)} onSaved={() => setAllowed(true)}
+        start={{ value: d.ip, tenant, name: d.names?.[0] ?? d.owner?.org ?? d.asset?.hostname ?? '' }} />}
       <div className="flex flex-wrap gap-4 text-[13px]">
         <Link className="text-sky hover:underline" to={tenantPath(tenant, `/entities/ip/${encodeURIComponent(d.ip)}`)}>Open address page</Link>
         <Link className="text-sky hover:underline" to={tenantPath(tenant, '/search') + `?q=${encodeURIComponent(`src_ip:${d.ip} OR dst_ip:${d.ip}`)}&range=30d`}>Search its events</Link>
         {/^https:\/\//i.test(o?.link ?? '') && <a className="text-sky hover:underline" href={o!.link} target="_blank" rel="noreferrer">Registry record</a>}
         {can('rules:write') && <Link className="text-sky hover:underline" to={ruleLink}>Alert on this address</Link>}
+        {can('rules:write') && tenant !== 'all' && (mine
+          ? <button className="text-sky hover:underline" onClick={() => setAllow(mine)}>Edit allowlist entry</button>
+          : allowed ? <span className="text-good">Added to the allowlist</span>
+            : <button className="text-sky hover:underline" onClick={() => setAllow('new')}>Allowlist this address</button>)}
         {!d.private && <a className="text-sky hover:underline" href={`https://www.virustotal.com/gui/ip-address/${encodeURIComponent(d.ip)}`} target="_blank" rel="noreferrer">VirusTotal</a>}
         {!d.private && <a className="text-sky hover:underline" href={`https://www.abuseipdb.com/check/${encodeURIComponent(d.ip)}`} target="_blank" rel="noreferrer">AbuseIPDB</a>}
       </div>

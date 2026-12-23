@@ -56,9 +56,11 @@ type IPDetail struct {
 	Country    string                 `json:"country,omitempty"`
 	City       string                 `json:"city,omitempty"`
 	Intel      *meta.Indicator        `json:"intel,omitempty"`
-	Asset      *ipAsset               `json:"asset,omitempty"`
-	Activity   *ipActivity            `json:"activity,omitempty"`
-	Incidents  []ipIncident           `json:"incidents"`
+	// Allowlist entries covering the address: its detections are suppressed.
+	Allowlist []meta.AllowEntry `json:"allowlist,omitempty"`
+	Asset     *ipAsset          `json:"asset,omitempty"`
+	Activity  *ipActivity       `json:"activity,omitempty"`
+	Incidents []ipIncident      `json:"incidents"`
 	// Notes are plain-language observations, most important first.
 	Notes  []ipNote `json:"notes"`
 	Errors []string `json:"errors,omitempty"`
@@ -303,6 +305,9 @@ func (s *Server) lookupIPs(parent context.Context, rc *reqCtx, ips []string, exc
 		if ind := intel.LookupIP(d.IP, tenant); ind != nil {
 			d.Intel = ind
 		}
+		if s.Engine != nil {
+			d.Allowlist = s.Engine.Allowlist().ForIP(d.IP, tenant, time.Now())
+		}
 		if d.Private && tenant != "" {
 			if a, err := s.Meta.GetAsset(ctx, rc.MS, meta.AssetID(tenant, d.IP)); err == nil {
 				d.Asset = assetBrief(a)
@@ -496,6 +501,29 @@ func ipNotes(d *IPDetail) []ipNote {
 	if d.Intel != nil {
 		what := firstNonEmpty(d.Intel.Threat, d.Intel.Description, "a known-bad address")
 		add("bad", "On a threat-intel list (%s): %s.", d.Intel.Source, what)
+	}
+	for _, e := range d.Allowlist {
+		what := "Logged's detections for it are suppressed"
+		if len(e.Rules) > 0 {
+			what = fmt.Sprintf("%d chosen detection%s for it %s suppressed", len(e.Rules), map[bool]string{true: "", false: "s"}[len(e.Rules) == 1], map[bool]string{true: "is", false: "are"}[len(e.Rules) == 1])
+		}
+		if e.Side == meta.AllowSource || e.Side == meta.AllowDestination {
+			what += " when it's the " + e.Side
+		}
+		until := ""
+		if !e.ExpiresAt.IsZero() {
+			until = ", until " + e.ExpiresAt.Format("Jan 2, 2006")
+		}
+		reason := ""
+		if e.Reason != "" {
+			reason = " (" + e.Reason + ")"
+		}
+		level := "info"
+		if d.Intel != nil && (len(e.Rules) == 0 || contains(e.Rules, detect.AllowIntel)) {
+			level = "warn"
+			what += ", including its threat-intel matches: check the entry is still right"
+		}
+		add(level, "On the allowlist as %s%s: %s%s.", e.Name, reason, what, until)
 	}
 	if d.Network != nil {
 		level := "info"

@@ -174,12 +174,15 @@ var (
 		i := d.(*Identity)
 		return map[string]any{"source": i.Source, "directory": i.Directory, "privileged": i.Privileged, "upn": strings.ToLower(i.UPN)}
 	})}
+	KAllowlist = &Kind{Name: "allowlist", Cols: []Col{{"value", ColText}}, index: idx(func(d any) map[string]any {
+		return map[string]any{"value": d.(*AllowEntry).Value}
+	})}
 	// KSettings holds small key/value documents (counters, checkpoints, platform settings).
 	KSettings = &Kind{Name: "settings", Cols: nil, index: idx(func(any) map[string]any { return map[string]any{} })}
 )
 
 // AllKinds lists every table (used by migrations).
-var AllKinds = []*Kind{KTenants, KUsers, KAPIKeys, KCollectors, KConnectors, KRules, KAlerts, KIncidents, KAudit, KIntel, KNotifications, KSavedSearches, KVulns, KScans, KAssets, KIdentities, KSettings}
+var AllKinds = []*Kind{KTenants, KUsers, KAPIKeys, KCollectors, KConnectors, KRules, KAlerts, KIncidents, KAudit, KIntel, KNotifications, KSavedSearches, KVulns, KScans, KAssets, KIdentities, KAllowlist, KSettings}
 
 func (k *Kind) hasCol(name string) bool {
 	if name == "updated_at" || name == "tenant_id" || name == "id" {

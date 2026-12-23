@@ -39,6 +39,8 @@ type Stats struct {
 	Events     atomic.Uint64
 	Detections atomic.Uint64
 	Rules      atomic.Int64
+	// Suppressed counts detections an allowlist entry suppressed.
+	Suppressed atomic.Uint64
 }
 
 // Engine evaluates rules and analytics. Process is safe for concurrent use.
@@ -55,6 +57,8 @@ type Engine struct {
 	lastGC  time.Time
 
 	intel     atomic.Pointer[IntelSet]
+	allow     atomic.Pointer[Allowlist]
+	allowHits allowHits
 	Analytics *Analytics
 	Stats     Stats
 	MaxState  int
@@ -123,6 +127,30 @@ func (e *Engine) SetIntel(s *IntelSet) { e.intel.Store(s) }
 // Intel returns the current indicator set.
 func (e *Engine) Intel() *IntelSet { return e.intel.Load() }
 
+// SetAllowlist replaces the known-good addresses.
+func (e *Engine) SetAllowlist(a *Allowlist) { e.allow.Store(a) }
+
+// Allowlist returns the current known-good addresses (may be nil).
+func (e *Engine) Allowlist() *Allowlist { return e.allow.Load() }
+
+// TakeAllowHits returns, and resets, how many detections each allowlist
+// entry suppressed since the last call.
+func (e *Engine) TakeAllowHits() map[string]AllowHit { return e.allowHits.take() }
+
+// suppressed reports whether an allowlist entry covers this rule for the
+// event, and counts it.
+func (e *Engine) suppressed(cands []*allowEntry, ruleID string, now time.Time) bool {
+	if len(cands) == 0 {
+		return false
+	}
+	if a := allowedFor(cands, ruleID); a != nil {
+		e.allowHits.add(a.e.ID, now)
+		e.Stats.Suppressed.Add(1)
+		return true
+	}
+	return false
+}
+
 func (r *Rule) appliesTo(tenant string) bool {
 	return (r.TenantID == "" || r.TenantID == tenant) && !r.Disabled[tenant]
 }
@@ -135,6 +163,10 @@ func (e *Engine) Process(ev *schema.Event) []Detection {
 	anyCat := e.anyCat
 	e.mu.RUnlock()
 
+	// known-good addresses: allowlisted events don't alert, and don't count
+	// towards thresholds
+	now := time.Now()
+	allowed := e.allow.Load().candidates(ev, now)
 	var out []Detection
 	for _, list := range [][]*Rule{cands, anyCat} {
 		for _, r := range list {
@@ -143,26 +175,33 @@ func (e *Engine) Process(ev *schema.Event) []Detection {
 			}
 			switch r.Type {
 			case "match":
-				if r.Filter.Match(ev) {
+				if r.Filter.Match(ev) && !e.suppressed(allowed, r.ID, now) {
 					out = append(out, r.detection(ev, []schema.Event{evidenceCopy(ev)}, nil))
 				}
 			case "threshold":
-				if r.Filter.Match(ev) {
+				if r.Filter.Match(ev) && !e.suppressed(allowed, r.ID, now) {
 					if d, ok := e.threshold(r, ev); ok {
 						out = append(out, d)
 					}
 				}
 			case "sequence":
-				if d, ok := e.sequence(r, ev); ok {
+				if d, ok := e.sequence(r, ev); ok && !e.suppressed(allowed, r.ID, now) {
 					out = append(out, d)
 				}
 			}
 		}
 	}
-	if m := e.intel.Load().Match(ev); len(m) > 0 {
-		out = append(out, m...)
+	for _, d := range e.intel.Load().Match(ev) {
+		if !e.suppressed(allowed, d.RuleID, now) {
+			out = append(out, d)
+		}
 	}
-	out = append(out, e.Analytics.Process(ev)...)
+	for _, d := range e.Analytics.Process(ev) {
+		// a security tool's own alert always comes through
+		if strings.HasPrefix(d.Source, "vendor:") || !e.suppressed(allowed, d.RuleID, now) {
+			out = append(out, d)
+		}
+	}
 	if len(out) > 0 {
 		e.Stats.Detections.Add(uint64(len(out)))
 	}
@@ -483,7 +522,10 @@ func (e *Engine) runSched(ctx context.Context, st store.EventStore, r *Rule, now
 			continue
 		}
 		extra := map[string]string{r.Sched.Field: strconv.FormatFloat(v, 'f', -1, 64)}
-		ev := &schema.Event{TenantID: tenant, Timestamp: now}
+		ev := &schema.Event{TenantID: tenant, Timestamp: now, SrcIP: row.Keys["src_ip"], DstIP: row.Keys["dst_ip"]}
+		if e.suppressed(e.allow.Load().candidates(ev, time.Now()), r.ID, time.Now()) {
+			continue
+		}
 		var gk []string
 		for _, f := range p.By {
 			extra[f] = row.Keys[f]
@@ -502,7 +544,8 @@ func (e *Engine) runSched(ctx context.Context, st store.EventStore, r *Rule, now
 }
 
 // Backtest runs a rule's filter over stored events (match/threshold filters, or scheduled query).
-func Backtest(ctx context.Context, st store.EventStore, r *Rule, scope store.Scope, limit int) (*store.SearchResult, error) {
+// Events matching exclude (allowlisted ones) are left out.
+func Backtest(ctx context.Context, st store.EventStore, r *Rule, scope store.Scope, limit int, exclude *query.Node) (*store.SearchResult, error) {
 	f := r.Filter
 	if r.Type == "sequence" {
 		var ors []*query.Node
@@ -510,6 +553,9 @@ func Backtest(ctx context.Context, st store.EventStore, r *Rule, scope store.Sco
 			ors = append(ors, s.Filter)
 		}
 		f = query.Or(ors...)
+	}
+	if exclude != nil {
+		f = query.And(f, query.Not(exclude))
 	}
 	return st.Search(ctx, store.SearchRequest{Scope: scope, Filter: f, Limit: limit})
 }

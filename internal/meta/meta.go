@@ -1127,3 +1127,58 @@ func firstNonEmpty(v ...string) string {
 	}
 	return ""
 }
+
+// ---------------------------------------------------------------------------
+// Allowlist
+
+// AllowID is the id of a client's entry for a value (one per value).
+func AllowID(tenant, value string) string { return hashSecret("allow|" + tenant + "|" + value)[:32] }
+
+// PutAllowEntry saves an allowlist entry.
+func (m *Meta) PutAllowEntry(ctx context.Context, e *AllowEntry) error {
+	if e.ID == "" {
+		e.ID = AllowID(e.TenantID, e.Value)
+	}
+	now := time.Now().UTC()
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = now
+	}
+	e.UpdatedAt = now
+	return m.Docs.Put(ctx, AllScope, KAllowlist, e.ID, e.TenantID, e)
+}
+
+// GetAllowEntry loads one entry.
+func (m *Meta) GetAllowEntry(ctx context.Context, sc Scope, id string) (*AllowEntry, error) {
+	var e AllowEntry
+	if err := m.Docs.Get(ctx, sc, KAllowlist, id, &e); err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+// ListAllowEntries lists entries in scope (with IncludeGlobal, also the ones
+// for every client).
+func (m *Meta) ListAllowEntries(ctx context.Context, sc Scope) ([]AllowEntry, error) {
+	var out []AllowEntry
+	err := m.Docs.List(ctx, sc, KAllowlist, ListQuery{OrderBy: "value"}, &out)
+	return out, err
+}
+
+// DeleteAllowEntry removes an entry.
+func (m *Meta) DeleteAllowEntry(ctx context.Context, sc Scope, id string) error {
+	return m.Docs.Delete(ctx, sc, KAllowlist, id)
+}
+
+// AddAllowHits adds suppressed-detection counts to an entry, without
+// changing when it was last edited.
+func (m *Meta) AddAllowHits(ctx context.Context, id string, n int64, last time.Time) error {
+	var e AllowEntry
+	if err := m.Docs.Get(ctx, AllScope, KAllowlist, id, &e); err != nil {
+		return err
+	}
+	e.Hits += n
+	if last.After(e.LastHit) {
+		e.LastHit = last
+	}
+	return m.Docs.Put(ctx, AllScope, KAllowlist, e.ID, e.TenantID, &e)
+}

@@ -182,6 +182,31 @@ paths:
     put: {summary: Replace rule source, responses: {"200": {description: OK}}}
     patch: {summary: "Enable/disable globally or per tenant ({enabled}, {disable_for}, {enable_for})", responses: {"200": {description: OK}}}
     delete: {summary: Delete a custom rule, responses: {"200": {description: OK}}}
+  /tenants/{tenant}/allowlist:
+    get:
+      summary: Allowlist entries for a client, including those for every client (tenant "all" lists every entry you can see)
+      parameters: [{$ref: "#/components/parameters/tenant"}, {name: include_expired, in: query, schema: {type: boolean}}]
+      responses: {"200": {description: OK}}
+    post:
+      summary: "Add a known-good address or range; Logged's detections for it are suppressed (security-tool alerts never are). Tenant \"all\" adds it for every client"
+      parameters: [{$ref: "#/components/parameters/tenant"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value, name]
+              properties:
+                value: {type: string, description: "Address or CIDR range (at most /8 for IPv4, /32 for IPv6)"}
+                name: {type: string, maxLength: 100}
+                reason: {type: string, maxLength: 500}
+                side: {type: string, enum: [either, source, destination]}
+                rules: {type: array, maxItems: 50, items: {type: string}, description: "Rule ids, intel, ndr-beaconing, ndr-exfil-volume, ueba-impossible-travel; empty = every detection"}
+                expires_at: {type: string, description: "YYYY-MM-DD or RFC 3339; empty = never"}
+      responses: {"201": {description: Created}, "409": {description: Already on the allowlist}}
+  /tenants/{tenant}/allowlist/{id}:
+    patch: {summary: Change an entry (not its address), parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
+    delete: {summary: Remove an entry, parameters: [{$ref: "#/components/parameters/tenant"}, {name: id, in: path, required: true, schema: {type: string}}], responses: {"200": {description: OK}}}
   /tenants/{tenant}/rules/{id}/backtest:
     post: {summary: Run a rule (saved or in the request body) against stored events, responses: {"200": {description: OK}}}
   /tenants/{tenant}/collectors:

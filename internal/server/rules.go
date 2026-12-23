@@ -332,11 +332,13 @@ func (s *Server) backtestRule(w http.ResponseWriter, r *http.Request, rc *reqCtx
 		writeJSON(w, 200, map[string]any{"type": cr.Type, "detections": mine})
 		return nil
 	}
-	res, err := detect.Backtest(r.Context(), s.Store, cr, ss, intParam(r, "limit", 50, 500))
+	// leave out what the allowlist suppresses, as live detection does
+	excl, n := s.allowExclusion(cr.ID, rc)
+	res, err := detect.Backtest(r.Context(), s.Store, cr, ss, intParam(r, "limit", 50, 500), excl)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"type": cr.Type, "matches": res.Total, "events": res.Events, "query": cr.Filter.String(),
+	writeJSON(w, 200, map[string]any{"type": cr.Type, "matches": res.Total, "events": res.Events, "query": cr.Filter.String(), "allowlist_entries": n,
 		"note": "Backtest shows events matching the rule filter; thresholds/sequences are evaluated live."})
 	return nil
 }
