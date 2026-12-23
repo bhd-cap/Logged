@@ -52,7 +52,8 @@ Open http://localhost:8080 and pick a demo user. "Avery Stone" is the SOC lead a
 | | |
 |---|---|
 | [Architecture](docs/ARCHITECTURE.md) | Data flow, storage, tenancy and security model |
-| [Deployment](docs/DEPLOYMENT.md) | Cloud stack, collectors, retention, backups, scaling |
+| [Deployment](docs/DEPLOYMENT.md) | Cloud stack, datacenter behind Cloudflare Tunnel, collectors, retention, backups, scaling |
+| [High availability](docs/HIGH_AVAILABILITY.md) | Plan: Proxmox HA vs. a warm standby site, with a recommendation |
 | [Entra ID setup](docs/ENTRA_SETUP.md) | App registration, app roles, staff vs. client users |
 | [Users and sign-in](docs/USERS_AND_SIGNIN.md) | Invitations, email gateway (SMTP or Microsoft 365), local accounts with MFA, Google / Okta / OIDC sign-in, Duo |
 | [Integrations](docs/INTEGRATIONS.md) | Per-device and per-vendor setup, OneVision, XDR/SOAR |

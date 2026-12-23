@@ -38,7 +38,7 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *meta.Us
 	_ = s.Meta.PutUser(r.Context(), u)
 	s.forgetUser(u.ID)
 	_ = s.Meta.Audit(r.Context(), meta.AuditEntry{TenantID: u.TenantID, UserID: u.ID, UserEmail: u.Email, Action: "login", Resource: "session",
-		Detail: method, IP: clientIP(r, s.Cfg.TrustProxy)})
+		Detail: method, IP: s.clientIP(r)})
 	return nil
 }
 
@@ -99,7 +99,7 @@ func (s *Server) callbackEntra(w http.ResponseWriter, r *http.Request) {
 	u, err := s.resolveEntraUser(r.Context(), id)
 	if err != nil {
 		_ = s.Meta.Audit(r.Context(), meta.AuditEntry{Action: "login_denied", Resource: "session", UserEmail: id.Email,
-			Detail: "entra tid=" + id.TID + ": " + err.Error(), IP: clientIP(r, s.Cfg.TrustProxy)})
+			Detail: "entra tid=" + id.TID + ": " + err.Error(), IP: s.clientIP(r)})
 		loginError(w, r, err.Error())
 		return
 	}
@@ -196,7 +196,7 @@ func domainAllowed(email string, domains []string) bool {
 
 // POST /auth/local {email, password} — break-glass accounts.
 func (s *Server) loginLocal(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r, s.Cfg.TrustProxy)
+	ip := s.clientIP(r)
 	if !s.loginLimit.Allow(ip) {
 		writeErr(w, 429, "too many attempts, wait a minute")
 		return

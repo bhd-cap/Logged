@@ -389,6 +389,36 @@ type Indicator struct {
 	LastSeen   time.Time `json:"last_seen,omitzero"`
 }
 
+// AllowEntry is a known-good address or range (a vulnerability scanner, a
+// backup server, a partner): Logged's detections for events from or to it
+// are suppressed, for one client or for all.
+type AllowEntry struct {
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"` // "" = every client
+	Value    string `json:"value"`     // address or CIDR range, canonical
+	Name     string `json:"name"`
+	Reason   string `json:"reason,omitempty"`
+	// Side: either (default), source or destination.
+	Side string `json:"side"`
+	// Rules limits it to these detections (rule ids, "intel", analytics ids);
+	// empty means every Logged detection. Security-tool alerts never.
+	Rules     []string  `json:"rules,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	CreatedBy string    `json:"created_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// Hits counts the detections it suppressed (updated every few minutes).
+	Hits    int64     `json:"hits"`
+	LastHit time.Time `json:"last_hit,omitzero"`
+}
+
+// AllowEntry sides.
+const (
+	AllowEither      = "either"
+	AllowSource      = "source"
+	AllowDestination = "destination"
+)
+
 // Identity is an account from a client's directory (Entra ID or on-premises
 // Active Directory), kept in sync so analysts know who is privileged,
 // disabled or stale when an account shows up in an incident.

@@ -95,7 +95,15 @@ func New(cfg *Config) (*Collector, error) {
 		tc.RootCAs = pool
 	}
 	tr.TLSClientConfig = tc
-	c := &Collector{cfg: cfg, http: &http.Client{Transport: tr, Timeout: 60 * time.Second}, out: make(chan schema.RawEvent, 100_000),
+	var rt http.RoundTripper = tr
+	if len(cfg.Cloud.Headers) > 0 {
+		u, err := url.Parse(cfg.Cloud.URL)
+		if err != nil || u.Host == "" {
+			return nil, fmt.Errorf("cloud.url: %q is not a URL", cfg.Cloud.URL)
+		}
+		rt = newCloudHeaders(tr, u.Host, cfg.Cloud.Headers)
+	}
+	c := &Collector{cfg: cfg, http: &http.Client{Transport: rt, Timeout: 60 * time.Second}, out: make(chan schema.RawEvent, 100_000),
 		maxSpool: maxSpool, flushInt: flush, inputs: map[string]*runningInput{}, sources: map[string]time.Time{}, started: time.Now()}
 	c.cloudErr.Store("")
 	// Restore centrally managed config persisted from the last heartbeat.
@@ -631,4 +639,31 @@ func (c *Collector) healthServer(ctx context.Context) {
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("health server", "err", err)
 	}
+}
+
+// cloudHeaders adds the configured headers to requests for the cloud host
+// (never to other hosts, such as a redirect target).
+type cloudHeaders struct {
+	base http.RoundTripper
+	host string
+	h    http.Header
+}
+
+func newCloudHeaders(base http.RoundTripper, host string, h map[string]string) *cloudHeaders {
+	ch := &cloudHeaders{base: base, host: host, h: http.Header{}}
+	for k, v := range h {
+		ch.h.Set(k, v)
+	}
+	return ch
+}
+
+func (t *cloudHeaders) RoundTrip(r *http.Request) (*http.Response, error) {
+	if !strings.EqualFold(r.URL.Host, t.host) {
+		return t.base.RoundTrip(r)
+	}
+	r = r.Clone(r.Context()) // a RoundTripper mustn't change the caller's request
+	for k, vs := range t.h {
+		r.Header[k] = vs
+	}
+	return t.base.RoundTrip(r)
 }

@@ -1,0 +1,31 @@
+# Behind a Cloudflare Tunnel instead of Caddy: the host opens no inbound ports.
+# Use with the main file:
+#   docker compose -f docker-compose.yml -f docker-compose.cloudflare.yml up -d
+#
+# Before starting:
+#   1. Cloudflare Zero Trust -> Networks -> Tunnels -> Create a tunnel (cloudflared).
+#      Copy its token into .env as CLOUDFLARE_TUNNEL_TOKEN.
+#   2. On the tunnel, add a public hostname: $LOGGED_DOMAIN -> HTTP -> server:8080.
+#   3. Read docs/DEPLOYMENT.md "Datacenter behind Cloudflare Tunnel" for Access,
+#      bot settings and collector headers.
+services:
+  server:
+    environment:
+      # The client's address is the one Cloudflare puts in CF-Connecting-IP;
+      # X-Forwarded-For isn't used.
+      LOGGED_CLIENT_IP_HEADER: CF-Connecting-IP
+      LOGGED_TRUST_PROXY: "false"
+
+  # The tunnel replaces Caddy (TLS is handled at Cloudflare's edge), so it
+  # only starts with --profile caddy.
+  caddy:
+    profiles: [caddy]
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN (see docs/DEPLOYMENT.md)}
+    depends_on: [server]
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}

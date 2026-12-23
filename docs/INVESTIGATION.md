@@ -27,6 +27,8 @@ Above the details, a few short notes summarize what matters. They are ordered: t
 
 Each address links to its address page, to a search of its events, to the registry record, to VirusTotal and AbuseIPDB, and to **Alert on this address**, which opens the rule builder with the address filled in.
 
+If an address turns out to be a known-good system (a scanner, a backup server, a partner), **Allowlist this address** adds it to the allowlist, so it stops raising Logged's detections ([DETECTIONS.md](DETECTIONS.md#allowlist-known-good-addresses)). Addresses already on it are marked **Allowlisted**, with the entry's name and reason.
+
 The same panel is at the top of every IP address page (**About this address**).
 
 The AI incident summary ([AI.md](AI.md)) also gets each public address's owner, from the lookup cache, so its summary can say "a hosting provider in Russia" instead of a bare address.

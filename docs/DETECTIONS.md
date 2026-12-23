@@ -102,6 +102,34 @@ Conditions support `and`, `or`, `not`, parentheses, `1 of selection_*` and `all 
 - A rule with no `tenant_id` applies to every client. A client-specific rule is created with `tenant_id` set, or under that client in the dashboard.
 - Any rule can be turned off for individual clients (**Detections → rule → Clients**), or for everyone. Built-in rules can be disabled but not deleted. Editing a built-in rule turns it into your own copy, which later upgrades leave alone.
 - To tune noise, add a `filter_*` selection and `and not filter_*` to the condition. Then **backtest** before saving: **Detections → rule → Backtest** runs the rule's filter over stored events for a client and range, and shows what would have fired.
+- For noise from a known-good system (a scanner, a backup server), use the allowlist below instead of editing rules.
+
+### Allowlist (known-good addresses)
+
+**Detections → Allowlist** holds addresses and ranges the SOC trusts: vulnerability scanners, backup and monitoring servers, pentest hosts during an engagement, partners' servers, or a CDN address wrongly listed by a threat feed. Logged doesn't raise its own detections for events from or to them.
+
+Each entry has:
+
+| Setting | Choices |
+|---|---|
+| Address or range | `10.0.9.5`, `10.0.9.0/24` or an IPv6 range. At most a /8 for IPv4 or a /32 for IPv6 |
+| Client | One client, or every client. Entries for every client need staff with access to every client |
+| Matches when the address is the | Source or destination (default), source only, or destination only |
+| Suppresses | Every Logged detection, or only chosen ones: rules, *Threat intel matches*, beaconing, data-volume anomaly, impossible travel |
+| Name and reason | Shown next to the address on incidents, so the next analyst knows why it's trusted |
+| Expires | Never, or a date. Expired entries stop working and stay listed until removed |
+
+What it does:
+
+- An allowlisted event raises no alert for the rules the entry covers, and doesn't count towards their thresholds. With a scanner allowlisted for "Port scan", its probes don't add up to an alert even alongside other sources.
+- **Alerts from security tools (SentinelOne, CrowdStrike, Huntress, Defender, Harmony) are never suppressed.** If the EDR on a trusted server raises an alert, you still see it. Use the vendor's own exclusions for those.
+- Events are still stored and searchable; only detections are suppressed. Existing alerts and incidents aren't closed.
+- **Suppressed** counts how many detections each entry stopped, and when it last did. An entry that never suppresses anything may be stale.
+- Backtests leave out allowlisted events, as live detection does.
+- On an incident, addresses on the allowlist are marked **Allowlisted**. If an allowlisted address is also on a threat-intel list, a warning asks you to check the entry is still right.
+- Adding an entry is quickest from an incident: open the address under **Addresses in this incident** and click **Allowlist this address**.
+
+Only staff who can edit detection rules can change the allowlist. Client users with access to detection settings can see their client's entries. Every change is in the audit log.
 
 ### The rule builder
 

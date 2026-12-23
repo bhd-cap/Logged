@@ -8,6 +8,7 @@ import { PageHead, useTenant } from '../components/Shell';
 import { Panel, Sev, Status, Loading, ErrorNote, Button, Input, Segmented, Drawer, Textarea, toast, Mono, Select } from '../components/ui';
 import { EventRow } from './Search';
 import { RuleBuilder, emptyDraft, draftFromParams, type Draft } from '../components/rulebuilder';
+import { AllowlistPanel } from '../components/allowlist';
 
 interface Rule {
   id: string; tenant_id: string; name: string; description?: string; type: string; severity: number; enabled: boolean; built_in: boolean;
@@ -107,11 +108,11 @@ function RuleEditor({ rule, start, onClose, onSaved }: { rule: Rule | null; star
 export default function Detections() {
   const { can, isProvider, tenantName } = useSession();
   const tenant = useTenant();
+  const [params, setParams] = useSearchParams();
   const { data, error, loading, reload } = useApi<{ rules: Rule[] }>('/api/v1/rules');
   const [q, setQ] = useState('');
-  const [view, setView] = useState<'rules' | 'coverage'>('rules');
+  const [view, setView] = useState<'rules' | 'coverage' | 'allowlist'>(params.get('view') === 'allowlist' ? 'allowlist' : 'rules');
   const [kind, setKind] = useState('all');
-  const [params, setParams] = useSearchParams();
   const start = useMemo(() => draftFromParams(params), [params]);
   const [edit, setEdit] = useState<Rule | null | 'new'>(start ? 'new' : null);
   const rules = useMemo(() => (data?.rules ?? []).filter((r) =>
@@ -130,12 +131,12 @@ export default function Detections() {
     <div>
       <PageHead title="Detections" sub="Correlation rules, network analytics and vendor alert handling that run on every event."
         actions={<>
-          <Segmented label="View" value={view} onChange={setView} options={[{ value: 'rules', label: 'Rules' }, { value: 'coverage', label: 'ATT&CK coverage' }]} />
-          {write && <Button kind="primary" onClick={() => setEdit('new')}>New rule</Button>}
+          <Segmented label="View" value={view} onChange={setView} options={[{ value: 'rules', label: 'Rules' }, { value: 'coverage', label: 'ATT&CK coverage' }, { value: 'allowlist', label: 'Allowlist' }]} />
+          {write && view !== 'allowlist' && <Button kind="primary" onClick={() => setEdit('new')}>New rule</Button>}
         </>} />
       <ErrorNote error={error} />
       <Loading loading={loading && !!data}>
-        {view === 'coverage' ? (
+        {view === 'allowlist' ? <AllowlistPanel tenant={tenant} /> : view === 'coverage' ? (
           <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2">
             {coverage.map((c, i) => (
               <Panel key={c.tactic} title={<span><span className="text-ink-3 tnum mr-1.5">{i + 1}</span>{tacticLabel(c.tactic)}</span>}>

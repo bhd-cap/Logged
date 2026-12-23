@@ -191,6 +191,7 @@ func run(demoMode bool, listen string) error {
 	cfg := server.Config{PublicURL: publicURL, SecureCookies: secure, LocalLogin: envBool("LOGGED_LOCAL_LOGIN", entra == nil), Demo: demoMode,
 		MinRetentionDays: envInt("LOGGED_MIN_RETENTION_DAYS", 365), DefaultRetentionDays: envInt("LOGGED_DEFAULT_RETENTION_DAYS", 395),
 		MaxRetentionDays: envInt("LOGGED_MAX_RETENTION_DAYS", 3650), RulesDir: env("LOGGED_RULES_DIR", ""), TrustProxy: envBool("LOGGED_TRUST_PROXY", false),
+		ClientIPHeader: env("LOGGED_CLIENT_IP_HEADER", ""),
 		MetricsToken:   env("LOGGED_METRICS_TOKEN", ""),
 		DownloadsDir:   env("LOGGED_DOWNLOADS_DIR", "/usr/share/logged/downloads"),
 		FrameAncestors: strings.FieldsFunc(env("LOGGED_FRAME_ANCESTORS", ""), func(r rune) bool { return r == ',' || r == ' ' })}
@@ -212,6 +213,9 @@ func run(demoMode bool, listen string) error {
 	}
 	if err := srv.SyncRules(ctx); err != nil {
 		return fmt.Errorf("rules: %w", err)
+	}
+	if err := srv.ReloadAllowlist(ctx); err != nil {
+		return fmt.Errorf("allowlist: %w", err)
 	}
 	if err := srv.ReloadIntel(ctx); err != nil {
 		return fmt.Errorf("intel: %w", err)
@@ -321,9 +325,14 @@ func housekeeping(ctx context.Context, srv *server.Server, mem *store.Memory, st
 	for {
 		select {
 		case <-ctx.Done():
+			fctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			srv.FlushAllowHits(fctx) // counts since the last flush
+			cancel()
 			return
 		case <-intel.C:
 			_ = srv.ReloadIntel(ctx)
+			_ = srv.ReloadAllowlist(ctx) // drops entries that expired
+			srv.FlushAllowHits(ctx)
 		case now := <-daily.C:
 			if mem != nil {
 				mem.Purge(now)

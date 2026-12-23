@@ -73,7 +73,7 @@ The same language is used in the dashboard search bar, saved searches and schedu
 | Events | `POST /tenants/{c}/search`, `GET /tenants/{c}/events/{id}`, `GET /tenants/{c}/fields`, `GET /tenants/{c}/fields/{field}` (top values), `GET /tenants/{c}/entities/{kind}/{value}`, `POST /tenants/{c}/ip-details`, `GET /tenants/{c}/ip/{ip}` (owner, DNS names, intel, activity: [INVESTIGATION.md](INVESTIGATION.md#api)), `GET/POST /tenants/{c}/saved-searches`, `DELETE …/saved-searches/{id}` |
 | Dashboards | `GET /overview` (all clients), `GET /tenants/{c}/dashboard`, `…/ndr`, `…/identity`, `…/sources`, `…/mitre` |
 | Alerts and incidents | `GET /tenants/{c}/alerts`, `GET/PATCH /tenants/{c}/alerts/{id}`, `GET /tenants/{c}/incidents`, `GET/PATCH /tenants/{c}/incidents/{id}`, `POST …/incidents/{id}/comments` |
-| Detections | `GET/POST /rules`, `POST /rules/validate`, `GET/PUT/PATCH/DELETE /rules/{id}`, `POST /tenants/{c}/rules/{id}/backtest` |
+| Detections | `GET/POST /rules`, `POST /rules/validate`, `GET/PUT/PATCH/DELETE /rules/{id}`, `POST /tenants/{c}/rules/{id}/backtest`, `GET/POST /tenants/{c}/allowlist` (`all` = every client), `PATCH/DELETE /tenants/{c}/allowlist/{id}` ([DETECTIONS.md](DETECTIONS.md#allowlist-known-good-addresses)) |
 | Collectors | `GET /collectors`, `GET/POST /tenants/{c}/collectors`, `PATCH/DELETE …/collectors/{id}`, `POST …/collectors/{id}/rotate` |
 | Connectors | `GET /connector-types`, `GET/POST /connectors`, `PATCH/DELETE /connectors/{id}`, `POST /connectors/{id}/run` |
 | Ingest | `POST /tenants/{c}/ingest/events?format=json\|raw\|event`, `POST /tenants/{c}/ingest/webhook/{source}` |

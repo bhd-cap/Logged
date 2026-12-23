@@ -342,7 +342,7 @@ func (s *Server) inviteUser(r *http.Request, token string) (*meta.User, error) {
 
 // POST /api/v1/invites/lookup {token}
 func (s *Server) lookupInvite(w http.ResponseWriter, r *http.Request) {
-	if !s.loginLimit.Allow(clientIP(r, s.Cfg.TrustProxy)) {
+	if !s.loginLimit.Allow(s.clientIP(r)) {
 		writeErr(w, 429, "too many attempts, wait a minute")
 		return
 	}
@@ -398,7 +398,7 @@ func (s *Server) lookupInvite(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/v1/invites/accept {token, password, code}
 func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r, s.Cfg.TrustProxy)
+	ip := s.clientIP(r)
 	if !s.loginLimit.Allow(ip) {
 		writeErr(w, 429, "too many attempts, wait a minute")
 		return

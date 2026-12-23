@@ -5,6 +5,8 @@
 # image) and checked against its published SHA-256.
 # Optional: LOGGED_BINARY=/path/to/logged-collector (offline install)
 #           LOGGED_DOWNLOAD_URL=<base URL> to download from somewhere else
+#           LOGGED_CF_ACCESS_CLIENT_ID / LOGGED_CF_ACCESS_CLIENT_SECRET: a Cloudflare
+#           Access service token, when the server is behind Access (docs/DEPLOYMENT.md)
 set -euo pipefail
 LOGGED_URL="${LOGGED_URL:?LOGGED_URL is required}"
 LOGGED_TOKEN="${LOGGED_TOKEN:?LOGGED_TOKEN is required}"
@@ -20,9 +22,14 @@ if [ -n "${LOGGED_BINARY:-}" ]; then
 else
   BASE="${LOGGED_DOWNLOAD_URL:-${LOGGED_URL%/}/downloads}"
   URL="${BASE}/logged-collector-linux-${ARCH}"
+  # Access service token headers from a file, so the secret isn't on a command line
+  HDRS="$(mktemp)"; trap 'rm -f "$HDRS"' EXIT; chmod 0600 "$HDRS"
+  if [ -n "${LOGGED_CF_ACCESS_CLIENT_ID:-}" ]; then
+    printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$LOGGED_CF_ACCESS_CLIENT_ID" "${LOGGED_CF_ACCESS_CLIENT_SECRET:?set LOGGED_CF_ACCESS_CLIENT_SECRET too}" > "$HDRS"
+  fi
   echo "Downloading $URL"
-  curl -fsSL --proto '=https' "$URL" -o /usr/local/bin/logged-collector.new
-  WANT="$(curl -fsSL --proto '=https' "${URL}.sha256" | awk '{print $1}')"
+  curl -fsSL --proto '=https' -H @"$HDRS" "$URL" -o /usr/local/bin/logged-collector.new
+  WANT="$(curl -fsSL --proto '=https' -H @"$HDRS" "${URL}.sha256" | awk '{print $1}')"
   GOT="$(sha256sum /usr/local/bin/logged-collector.new | awk '{print $1}')"
   if [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
     rm -f /usr/local/bin/logged-collector.new
@@ -37,6 +44,9 @@ cat > /etc/logged/collector.env <<ENV
 LOGGED_URL=${LOGGED_URL}
 LOGGED_TOKEN=${LOGGED_TOKEN}
 ENV
+if [ -n "${LOGGED_CF_ACCESS_CLIENT_ID:-}" ]; then
+  printf 'LOGGED_CF_ACCESS_CLIENT_ID=%s\nLOGGED_CF_ACCESS_CLIENT_SECRET=%s\n' "$LOGGED_CF_ACCESS_CLIENT_ID" "$LOGGED_CF_ACCESS_CLIENT_SECRET" >> /etc/logged/collector.env
+fi
 chown root:logged /etc/logged/collector.env; chmod 0640 /etc/logged/collector.env
 if [ ! -f /etc/logged/collector.yaml ]; then
   cat > /etc/logged/collector.yaml <<'YAML'
